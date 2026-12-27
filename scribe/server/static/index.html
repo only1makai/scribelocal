@@ -730,7 +730,7 @@ $("saveSettings").addEventListener("click", async () => {
     });
     state.settings = updated;
     (updated.notes || []).forEach((n) => toast(n));
-    $("settingsHint").textContent = "saved to config.yaml";
+    $("settingsHint").textContent = "saved";
     setTimeout(() => ($("settingsHint").textContent = ""), 3000);
   } catch (err) {
     toast(err.message, "error");
