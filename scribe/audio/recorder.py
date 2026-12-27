@@ -8,6 +8,7 @@ never held in memory beyond a few buffers (safe for 1-2 hr sessions).
 from __future__ import annotations
 
 import queue
+import sys
 import threading
 import time
 import wave
@@ -157,21 +158,24 @@ class DualRecorder:
         return time.time() - self.started_at if self.started_at else 0.0
 
     def stop(self) -> dict:
-        """Stop streams, flush writers, close files. Returns per-track stats."""
-        for track in self.tracks:
-            if track.stream is not None:
-                track.stream.stop_stream()
-                track.stream.close()
-        if self._keepalive is not None:
-            self._keepalive.stop_stream()
-            self._keepalive.close()
+        """Flush writers, close files, then stop streams. Returns per-track stats.
+
+        The WAVs are finished before any stream is touched: closing a stream
+        calls into the audio driver, which is the step that can fail or hang,
+        and by then the recording is already safe on disk.
+        """
         for track in self.tracks:
             track.buffers.put(None)  # sentinel: drain queue, then exit
+        for track in self.tracks:
             if track.writer is not None:
                 track.writer.join(timeout=10)
             if track.wav is not None:
                 track.wav.close()
-        self._p.terminate()
+        for stream in [t.stream for t in self.tracks] + [self._keepalive]:
+            if stream is not None:
+                self._release(stream.stop_stream)
+                self._release(stream.close)
+        self._release(self._p.terminate)
         return {
             track.label: {
                 "path": str(track.path),
@@ -181,3 +185,15 @@ class DualRecorder:
             }
             for track in self.tracks
         }
+
+    @staticmethod
+    def _release(step) -> None:
+        """Run one teardown step without letting its failure skip the rest.
+
+        A device unplugged mid-call raises here. The audio is already saved, so
+        that must not cost the caller the stats it writes to meta.json.
+        """
+        try:
+            step()
+        except Exception as exc:
+            print(f"\nWARNING: audio device did not close cleanly: {exc}", file=sys.stderr)
