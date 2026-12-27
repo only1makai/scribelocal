@@ -345,11 +345,15 @@ def cmd_process(args) -> int:
     """Transcribe and summarize an already-recorded session."""
     from .pipeline import process_session
     from .summarize import SummarizeError
-    from .transcribe import TranscriptionError
+    from .transcribe import NotEnoughMemoryError, TranscriptionError
+    from .transcribe.engine import smaller_model
 
     if args.transcribe_only and args.summarize_only:
         print("ERROR: --transcribe-only and --summarize-only are mutually exclusive",
               file=sys.stderr)
+        return 2
+    if args.whisper_model and args.summarize_only:
+        print("ERROR: --whisper-model has no effect with --summarize-only", file=sys.stderr)
         return 2
 
     cfg = load_config()
@@ -368,9 +372,22 @@ def cmd_process(args) -> int:
             summarize=not args.transcribe_only,
             template=args.template,
             model=args.model,
+            whisper_model=args.whisper_model,
             force=args.force,
-            notify=lambda m: print(f"  {m}"),
+            notify=lambda m: print(f"  {m}", flush=True),
         )
+    except NotEnoughMemoryError as exc:
+        print(f"ERROR: {exc}\nYour recording is untouched.", file=sys.stderr)
+        smaller = smaller_model(args.whisper_model or cfg.get("whisper.model", "medium"))
+        if smaller:
+            flags = " --transcribe-only" if args.transcribe_only else ""
+            flags += " --force" if args.force else ""
+            print(
+                f"To use a smaller model this once:  "
+                f"scribe process {session_dir.name} --whisper-model {smaller}{flags}",
+                file=sys.stderr,
+            )
+        return 1
     except (TranscriptionError, SummarizeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -445,6 +462,8 @@ def cmd_list(_args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .config import WHISPER_MODELS
+
     parser = argparse.ArgumentParser(prog="scribe", description="Local meeting notes")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -482,6 +501,12 @@ def main(argv: list[str] | None = None) -> int:
     proc.add_argument("session", help="session folder name, path, or unique prefix")
     proc.add_argument("--template", help="summary template (overrides config and meta.json)")
     proc.add_argument("--model", help="Claude model id (overrides summarize.model)")
+    proc.add_argument(
+        "--whisper-model",
+        choices=WHISPER_MODELS,
+        help="speech model for this run only (overrides whisper.model); "
+             "smaller needs less memory and is less accurate",
+    )
     proc.add_argument("--force", "-f", action="store_true", help="redo existing outputs")
     proc.add_argument(
         "--transcribe-only", action="store_true", help="stop after writing transcript.md"
