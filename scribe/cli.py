@@ -26,6 +26,32 @@ def _meter(level: float, width: int = 24) -> str:
     return "#" * filled + "-" * (width - filled)
 
 
+def _track_meter(track) -> str:
+    """One track's meter, replaced by a same-width notice while it is silent.
+
+    Same width on purpose: the line is redrawn with a carriage return, and one
+    that wraps past the terminal edge would scroll instead of updating.
+    """
+    if not track.silence.is_silent():
+        return f"{track.label} [{_meter(track.level())}]"
+    mins, secs = divmod(int(track.silence.silent_for()), 60)
+    notice = f" NO SOUND {mins:02d}:{secs:02d} "
+    return f"{track.label} [{notice.center(24, '!')}]"
+
+
+def _announce_silence(tracks) -> None:
+    """Print a line when a track goes silent, or comes back after a warning."""
+    from .audio.silence import silence_warning
+
+    for track in tracks:
+        event = track.silence.poll()
+        if event == "silent":
+            message = silence_warning(track.label, track.device.name)
+            print(f"\n  WARNING: {message}", file=sys.stderr, flush=True)
+        elif event == "back":
+            print(f"\n  Sound is back on the {track.label} track.", file=sys.stderr, flush=True)
+
+
 def cmd_devices(_args) -> int:
     from .audio.devices import list_devices
 
@@ -52,6 +78,7 @@ def _remove_if_empty(session_dir) -> None:
 def cmd_record(args) -> int:
     from .audio.devices import DeviceSelectionError
     from .audio.recorder import DualRecorder
+    from .audio.silence import SilenceSettings, silent_recording_warnings
 
     cfg = load_config()
     title = args.title or "meeting"
@@ -62,6 +89,7 @@ def cmd_record(args) -> int:
             mic_device=cfg.get("audio.mic_device"),
             loopback_device=cfg.get("audio.loopback_device"),
             chunk_frames=cfg.get("audio.chunk_frames", 4096),
+            silence=SilenceSettings.from_config(cfg),
         )
     except DeviceSelectionError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -81,16 +109,16 @@ def cmd_record(args) -> int:
         while True:
             time.sleep(0.2)
             elapsed = recorder.elapsed()
-            meters = "  ".join(
-                f"{t.label} [{_meter(t.level())}]" for t in recorder.tracks
-            )
+            meters = "  ".join(_track_meter(t) for t in recorder.tracks)
             mins, secs = divmod(int(elapsed), 60)
+            _announce_silence(recorder.tracks)
             print(f"\r  {mins:02d}:{secs:02d}  {meters}", end="", flush=True)
             if args.duration and elapsed >= args.duration:
                 break
     except KeyboardInterrupt:
         pass
     print("\nStopping...")
+    silent = silent_recording_warnings(recorder.tracks)
     stats = recorder.stop()
 
     write_meta(
@@ -105,6 +133,8 @@ def cmd_record(args) -> int:
     )
     for label, t in stats.items():
         print(f"  [{label}] {t['seconds']}s -> {t['path']}")
+    for message in silent:
+        print(f"WARNING: {message}", file=sys.stderr)
     print(f"Done. Process it with:  scribe process {session_dir.name}")
     return 0
 
@@ -122,6 +152,7 @@ def cmd_live(args) -> int:
     """
     from .audio.devices import DeviceSelectionError
     from .audio.recorder import DualRecorder
+    from .audio.silence import SilenceSettings, silent_recording_warnings
     from .live.context import build_context
     from .live.copilot import CopilotSettings, Suggestion, SuggestionEngine, make_distiller
     from .live.stream import LiveChunk, LiveSettings, LiveTranscriber
@@ -136,6 +167,7 @@ def cmd_live(args) -> int:
             mic_device=cfg.get("audio.mic_device"),
             loopback_device=cfg.get("audio.loopback_device"),
             chunk_frames=cfg.get("audio.chunk_frames", 4096),
+            silence=SilenceSettings.from_config(cfg),
         )
     except DeviceSelectionError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -293,17 +325,17 @@ def cmd_live(args) -> int:
         while True:
             time.sleep(0.2)
             elapsed = recorder.elapsed()
-            meters = "  ".join(
-                f"{t.label} [{_meter(t.level())}]" for t in recorder.tracks
-            )
+            meters = "  ".join(_track_meter(t) for t in recorder.tracks)
             mins, secs = divmod(int(elapsed), 60)
             with print_lock:
+                _announce_silence(recorder.tracks)
                 print(f"\r  {mins:02d}:{secs:02d}  {meters}", end="", flush=True)
             if args.duration and elapsed >= args.duration:
                 break
     except KeyboardInterrupt:
         pass
     print("\nStopping...")
+    silent = silent_recording_warnings(recorder.tracks)
     stats = recorder.stop()  # joins the writer threads - every tap has now seen every buffer
     live_stats = live.stop()
     suggest_stats = engine.stop() if engine is not None else None
@@ -337,6 +369,8 @@ def cmd_live(args) -> int:
         if median is not None:
             print(f"  median time to first word: {median / 1000:.2f}s")
         print(f"  suggestions log: {session_dir / 'suggestions.jsonl'}")
+    for message in silent:
+        print(f"WARNING: {message}", file=sys.stderr)
     print(f"Done. Process it with:  scribe process {session_dir.name}")
     return 0
 

@@ -51,7 +51,7 @@ configured Brio mic and Realtek loopback). One stop crashed on Ctrl+C. One
   - Print a "Stopping… don't press Ctrl+C again" line while finalizing.
   - Tests simulate an interrupt during stop with mocked streams.
 
-- [ ] **1.3 Dead-track warning during recording.**
+- [x] **1.3 Dead-track warning during recording.**
   Both November class recordings had a flat system meter for the whole session, and it went unnoticed.
   - While recording, if either track stays below a silence threshold for 30 s (configurable), print a visible warning naming the track and the device.
   - The warning repeats at a sane interval rather than spamming.
