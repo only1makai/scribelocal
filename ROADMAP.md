@@ -89,10 +89,11 @@ configured Brio mic and Realtek loopback). One stop crashed on Ctrl+C. One
   - The recorded audio is never touched by a failed run.
   - Tests mock the model loader to raise and assert the message and exit code.
 
-- [ ] **2.3 Verify and document long-session behavior.**
+- [x] **2.3 Verify and document long-session behavior.**
   The longest verified end-to-end run is 42.92 s. Real use is 60–105 minutes.
-  - Read the recorder and transcription code, and document in `docs/reference.md` any maximum duration, file-size limit, or memory growth with length (or state that none exists, citing the code).
-  - If transcription memory grows with input length, open a follow-up issue with findings rather than fixing it in this PR.
+  - Read the recorder and transcription code, and document in `docs/long-sessions.md` any maximum duration, file-size limit, or memory growth with length (or state that none exists, citing the code).
+  - If transcription memory grows with input length, open a follow-up issue with findings rather than fixing it in this PR. (It did, by about 3.5 GB for 104 minutes; fixed by transcribing in blocks.)
+  - Still to do **(owner)**: one real hour-long recording on Windows.
 
 - [ ] **2.4 Quiet the Hugging Face warnings on Windows.**
   The `HF_TOKEN` and symlink-cache warnings look like errors to users.
