@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scribe.audio import silence as silence_module  # noqa: E402
 from scribe.audio.silence import SilenceMonitor, SilenceSettings  # noqa: E402
-from scribe.config import Config, load_config  # noqa: E402
+from scribe.config import PROJECT_ROOT, Config, load_config  # noqa: E402
 from tests.test_devices import FakePyAudio  # noqa: E402
 
 
@@ -77,8 +77,9 @@ class TestSilenceMonitor(unittest.TestCase):
 
 class TestSilenceSettings(unittest.TestCase):
     def test_shipped_config_and_code_defaults_agree(self):
+        shipped = load_config(PROJECT_ROOT / "config.yaml")
         self.assertEqual(SilenceSettings.from_config(Config({})), SilenceSettings())
-        self.assertEqual(SilenceSettings.from_config(load_config()), SilenceSettings())
+        self.assertEqual(SilenceSettings.from_config(shipped), SilenceSettings())
 
     def test_null_warn_seconds_means_off(self):
         cfg = Config({"audio": {"silence_warn_seconds": None}})
