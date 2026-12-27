@@ -19,6 +19,7 @@ import numpy as np
 import pyaudiowpatch as pyaudio
 
 from .devices import DeviceInfo, get_default_loopback, get_default_mic
+from .silence import SilenceMonitor, SilenceSettings
 
 SAMPLE_FORMAT = pyaudio.paInt16
 SAMPLE_WIDTH = 2  # bytes, matches paInt16
@@ -35,6 +36,7 @@ class Track:
     writer: threading.Thread | None = None
     frames_written: int = 0
     peak: float = 0.0  # 0..1, decays; read by UI/CLI for level meters
+    silence: SilenceMonitor = field(default_factory=SilenceMonitor)
 
     def level(self) -> float:
         return self.peak
@@ -51,6 +53,7 @@ class DualRecorder:
         mic_device: int | str | None = None,
         loopback_device: int | str | None = None,
         chunk_frames: int = 4096,
+        silence: SilenceSettings | None = None,
     ):
         self.session_dir = session_dir
         self.chunk_frames = chunk_frames
@@ -70,14 +73,19 @@ class DualRecorder:
             self._p.terminate()
             raise
 
-        self.tracks.append(Track("mic", mic, session_dir / "audio_mic.wav"))
+        self.tracks.append(Track(
+            "mic", mic, session_dir / "audio_mic.wav", silence=SilenceMonitor(silence)
+        ))
         if loopback is None:
             self.warning = (
                 "No WASAPI loopback device found - recording microphone only. "
                 "The other side of calls will NOT be captured."
             )
         else:
-            self.tracks.append(Track("system", loopback, session_dir / "audio_system.wav"))
+            self.tracks.append(Track(
+                "system", loopback, session_dir / "audio_system.wav",
+                silence=SilenceMonitor(silence),
+            ))
 
     def start(self) -> None:
         self.session_dir.mkdir(parents=True, exist_ok=True)
@@ -141,9 +149,11 @@ class DualRecorder:
                 peak = float(np.abs(samples).max()) / 32768 if samples.size else 0.0
             else:
                 peak = 0.0
+            track.silence.hear(peak)
             track.peak = max(peak, track.peak * 0.8)  # decay for a readable meter
             return (None, pyaudio.paContinue)
 
+        track.silence.start()
         track.stream = self._p.open(
             format=SAMPLE_FORMAT,
             channels=channels,
