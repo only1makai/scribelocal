@@ -29,6 +29,7 @@ inbox/
 transcript.md
 summary.md
 meta.json
+meta.damaged.json
 
 # --- python ------------------------------------------------------------------
 .venv/

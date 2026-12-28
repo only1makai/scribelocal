@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import __version__
+from .files import write_text_safely
 
 
 def slugify(title: str) -> str:
@@ -37,14 +38,40 @@ def create_session_dir(
     return session_dir
 
 
+def _load_meta(meta_path: Path) -> dict | None:
+    """The file's contents, {} if there is no file, or None if it is damaged."""
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except ValueError:  # not JSON, or not text at all
+        return None
+    return meta if isinstance(meta, dict) else None
+
+
+def read_meta(session_dir: Path) -> dict:
+    """A session's details, or {} if they are missing, damaged or unreadable.
+
+    They only add a title and times. Losing them must never put the recording,
+    or the list of every other session, out of reach.
+    """
+    try:
+        return _load_meta(session_dir / "meta.json") or {}
+    except OSError:
+        return {}
+
+
 def write_meta(session_dir: Path, **fields) -> None:
     meta_path = session_dir / "meta.json"
-    meta = {}
-    if meta_path.exists():
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta = _load_meta(meta_path)
+    if meta is None:
+        # Start again, but keep what was there in case it can be repaired by hand.
+        if meta_path.stat().st_size:
+            meta_path.replace(session_dir / "meta.damaged.json")
+        meta = {}
     meta.setdefault("scribelocal_version", __version__)
     meta.update(fields)
-    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    write_text_safely(meta_path, json.dumps(meta, indent=2))
 
 
 def resolve_session(notes_dir: Path, token: str) -> Path:
@@ -81,10 +108,7 @@ def list_sessions(notes_dir: Path) -> list[dict]:
     for entry in sorted(notes_dir.iterdir(), reverse=True):
         if not entry.is_dir() or entry.name == "inbox":
             continue
-        meta_path = entry / "meta.json"
-        meta = {}
-        if meta_path.exists():
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta = read_meta(entry)
         sessions.append(
             {
                 "dir": str(entry),
