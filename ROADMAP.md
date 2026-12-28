@@ -132,9 +132,9 @@ configured Brio mic and Realtek loopback). One stop crashed on Ctrl+C. One
   - Any new number (e.g., storage per hour after 2.1) is added only with raw output and labeled with its source.
   - Existing verified numbers stay unchanged.
 
-- [ ] **4.5 Add CI.** *(needs decision)*
+- [x] **4.5 Add CI.**
   - GitHub Actions workflow runs `pip install -e ".[test]"` and `python -m unittest discover tests` on pull requests.
-  - Runner OS per the open question below.
+  - Runs on `windows-latest` only: `pyaudiowpatch` publishes no Linux wheels, so the install fails there.
 
 ---
 
