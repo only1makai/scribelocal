@@ -57,7 +57,7 @@ configured Brio mic and Realtek loopback). One stop crashed on Ctrl+C. One
   - The warning repeats at a sane interval rather than spamming.
   - Threshold logic is unit-tested with synthetic sample buffers.
 
-- [ ] **1.4 Friendlier session lookup in `scribe process`.**
+- [x] **1.4 Friendlier session lookup in `scribe process`.**
   Titles containing `/` are slugified, so `scribe process <original-title>` failed with "no session matching."
   - If no exact folder match exists, also try the slugified form of the argument, and fall back to a unique substring match.
   - If multiple sessions match, list them and exit without guessing.
