@@ -5,17 +5,20 @@ has been tested.
 
 | Step | Grows with length? | Why |
 |---|---|---|
-| Recording | Disk only: about 690 MB per hour per track at 48 kHz stereo | `audio/recorder.py` writes each buffer to disk as it arrives |
+| Recording | Disk only: about 115 MB per hour per track | `audio/recorder.py` converts each buffer to 16 kHz mono and writes it to disk as it arrives |
 | Live transcript | No | `live.max_backlog_seconds` caps the audio waiting per track |
 | Loading the speech model | No | It loads before any audio is read, so it needs the same memory for one minute or two hours |
 | Transcribing | Time only | `transcribe/blocks.py` hands Whisper at most ten minutes at a time |
 | Speaker labels (`diarization.enabled`, off by default) | Not measured | pyannote is given the whole file |
 | Summary | More API calls | Transcripts over `summarize.max_chunk_chars` are split |
 
-**Maximum recording: about 6.2 hours** at 48 kHz stereo. A WAV file can't
-describe more than 4 GB of audio. Past that point the writer fails and that
-track stops growing; the audio up to then stays readable. Stop and start a new
-session before six hours.
+**Maximum recording: about 37 hours.** A WAV file can't describe more than 4 GB
+of audio, and a track takes 32,000 bytes a second. Past that point the writer
+fails and that track stops growing; the audio up to then stays readable.
+
+Recordings made before the switch to 16 kHz mono keep the format they were saved
+in, about 690 MB per hour per track at 48 kHz stereo. They still process the
+same way, and nothing converts or deletes them.
 
 ## If memory runs out
 

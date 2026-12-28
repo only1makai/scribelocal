@@ -73,8 +73,8 @@ configured Brio mic and Realtek loopback). One stop crashed on Ctrl+C. One
 
 ## Phase 2 — Storage and long sessions
 
-- [ ] **2.1 Save audio as 16 kHz mono WAV.** *(approved)*
-  Current 48 kHz capture is about 1 GB per hour.
+- [x] **2.1 Save audio as 16 kHz mono WAV.** *(approved)*
+  Capture at 48 kHz was about 1 GB per hour.
   - PR first states whether resampling happens at capture or at stop, and why that's safe for cross-track timestamp alignment in merge.
   - Both tracks are saved as 16 kHz, mono, 16-bit PCM WAV.
   - Existing 48 kHz sessions still process correctly.

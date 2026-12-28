@@ -1,8 +1,9 @@
 """Dual-track recorder: microphone + WASAPI loopback, chunked WAV writing.
 
 Each track runs its own PyAudio callback stream. Callbacks push raw buffers
-onto a queue; a writer thread drains the queue to a wave file, so audio is
-never held in memory beyond a few buffers (safe for 1-2 hr sessions).
+onto a queue; a writer thread drains the queue, converts it to 16 kHz mono and
+appends it to a wave file, so audio is never held in memory beyond a few buffers
+(safe for 1-2 hr sessions).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import numpy as np
 import pyaudiowpatch as pyaudio
 
 from .devices import DeviceInfo, get_default_loopback, get_default_mic
+from .resample import SAVED_RATE, MonoResampler
 from .saving import SAMPLE_WIDTH, describe_save_error, low_space_warning
 from .silence import SilenceMonitor, SilenceSettings
 
@@ -34,7 +36,7 @@ class Track:
     wav: wave.Wave_write | None = None
     buffers: "queue.Queue[bytes | None]" = field(default_factory=queue.Queue)
     writer: threading.Thread | None = None
-    frames_written: int = 0
+    frames_written: int = 0  # at SAVED_RATE, not the device's rate
     peak: float = 0.0  # 0..1, decays; read by UI/CLI for level meters
     silence: SilenceMonitor = field(default_factory=SilenceMonitor)
     save_error: str | None = None  # why writing stopped; None while it works
@@ -48,7 +50,7 @@ class Track:
         return self.peak if self.save_error is None else 0.0
 
     def saved_seconds(self) -> float:
-        return self.frames_written / self.device.sample_rate
+        return self.frames_written / SAVED_RATE
 
     def save_failed(self, exc: Exception) -> None:
         if self.save_error is None:
@@ -101,9 +103,9 @@ class DualRecorder:
                 silence=SilenceMonitor(silence),
             ))
 
-        low_space = low_space_warning(session_dir, sum(
-            t.device.sample_rate * t.channels * SAMPLE_WIDTH for t in self.tracks
-        ))
+        low_space = low_space_warning(
+            session_dir, len(self.tracks) * SAVED_RATE * SAMPLE_WIDTH
+        )
         if low_space:
             self.warning = f"{self.warning} {low_space}" if self.warning else low_space
 
@@ -172,24 +174,25 @@ class DualRecorder:
     def _open_track(self, track: Track) -> None:
         channels = track.channels
         wav = wave.open(str(track.path), "wb")
-        wav.setnchannels(channels)
+        wav.setnchannels(1)
         wav.setsampwidth(SAMPLE_WIDTH)
-        wav.setframerate(track.device.sample_rate)
+        wav.setframerate(SAVED_RATE)
         track.wav = wav
+        resampler = MonoResampler(track.device.sample_rate, channels)
 
         def writer() -> None:
             while True:
                 buf = track.buffers.get()
+                # After a failure, keep emptying the queue, or it would grow in RAM.
+                if track.save_error is None:
+                    try:
+                        saved = resampler.finish() if buf is None else resampler.feed(buf)
+                        wav.writeframes(saved)  # appends to disk; nothing accumulates in RAM
+                        track.frames_written += len(saved) // SAMPLE_WIDTH
+                    except Exception as exc:
+                        track.save_failed(exc)
                 if buf is None:
                     break
-                if track.save_error is not None:
-                    continue  # keep emptying the queue, or it would grow in RAM
-                try:
-                    wav.writeframes(buf)  # appends to disk; nothing accumulates in RAM
-                except Exception as exc:
-                    track.save_failed(exc)
-                    continue
-                track.frames_written += len(buf) // (SAMPLE_WIDTH * channels)
 
         track.writer = threading.Thread(target=writer, name=f"writer-{track.label}", daemon=True)
 
@@ -251,7 +254,8 @@ class DualRecorder:
             track.label: {
                 "path": str(track.path),
                 "device": track.device.name,
-                "sample_rate": track.device.sample_rate,
+                "sample_rate": SAVED_RATE,
+                "device_sample_rate": track.device.sample_rate,
                 "seconds": round(track.saved_seconds(), 2),
                 **({"save_error": track.save_error} if track.save_error else {}),
             }
