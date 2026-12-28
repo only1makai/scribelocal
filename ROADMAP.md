@@ -44,7 +44,7 @@ configured Brio mic and Realtek loopback). One stop crashed on Ctrl+C. One
   - Unit tests with a mocked device list cover: exact match, substring match, no match, ambiguous match (multiple hits → error listing them).
   - PR includes a hardware checklist for the owner (run `scribe devices`, set names, confirm the banner shows the intended devices).
 
-- [ ] **1.2 Clean shutdown on Ctrl+C.**
+- [x] **1.2 Clean shutdown on Ctrl+C.**
   A Ctrl+C during `recorder.stop()` raised `KeyboardInterrupt` inside `pyaudiowpatch` `pa.close()` (via `scribe/audio/recorder.py` `stop` → `track.stream.close()`).
   - A second Ctrl+C during shutdown no longer produces a traceback. Shutdown completes, or the user gets a clear message.
   - WAV headers are finalized before streams are torn down, so files are valid even if shutdown is interrupted.
