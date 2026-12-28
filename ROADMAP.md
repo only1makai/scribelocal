@@ -82,10 +82,10 @@ configured Brio mic and Realtek loopback). One stop crashed on Ctrl+C. One
   - Report expected size per hour (computed), plus an owner checklist to record 60 s and report real before/after file sizes.
   - Out of scope: deleting audio, Opus/FLAC compression.
 
-- [ ] **2.2 Actionable error when the Whisper model fails to load.**
+- [x] **2.2 Actionable error when the Whisper model fails to load.**
   A 104-minute session failed at model load with `mkl_malloc: failed to allocate memory` (medium, cpu, int8_float32). This happens before any audio is read, so 2.1 will **not** fix it.
   - Catch model-load allocation failures and print guidance: free RAM, or retry with a smaller model.
-  - Add a per-run override (e.g. `scribe process <session> --model small`) that does **not** change the config default.
+  - Add a per-run override (`scribe process <session> --whisper-model small`; `--model` already picks the Claude model) that does **not** change the config default.
   - The recorded audio is never touched by a failed run.
   - Tests mock the model loader to raise and assert the message and exit code.
 

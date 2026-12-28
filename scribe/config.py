@@ -12,6 +12,9 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+# Smallest to largest, by download size and memory needed.
+WHISPER_MODELS = ("tiny", "base", "small", "medium", "large-v3")
+
 DEFAULTS: dict[str, Any] = {
     "paths": {
         "notes_dir": "~/Documents/MeetingNotes",
