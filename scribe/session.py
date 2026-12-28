@@ -48,23 +48,37 @@ def write_meta(session_dir: Path, **fields) -> None:
 
 
 def resolve_session(notes_dir: Path, token: str) -> Path:
-    """Find a session folder from a path, an exact name, or a unique prefix."""
-    candidate = Path(token).expanduser()
-    if candidate.is_dir():
-        return candidate
-
+    """Find a session folder from its name, a path, its title, or a unique part of either."""
     direct = notes_dir / token
     if direct.is_dir():
         return direct
+
+    # A bare word is only a path if it holds a session. Otherwise running
+    # `scribe process demo` from a folder that has a demo/ in it would pick that.
+    candidate = Path(token).expanduser()
+    if candidate.is_dir() and (
+        len(candidate.parts) > 1
+        or any(candidate.glob("audio_*"))
+        or (candidate / "transcript.md").exists()
+    ):
+        return candidate
 
     if not notes_dir.exists():
         raise FileNotFoundError(f"notes directory does not exist: {notes_dir}")
 
     entries = [e for e in sorted(notes_dir.iterdir()) if e.is_dir() and e.name != "inbox"]
-    lowered = token.lower()
-    matches = [e for e in entries if e.name.lower().startswith(lowered)]
-    if not matches:
-        matches = [e for e in entries if lowered in e.name.lower()]
+    # What was typed first, then the same text the way a title becomes a folder
+    # name, so `scribe process "CSE 101 / Week 3"` finds ..._cse-101-week-3.
+    wanted = [token.lower()]
+    if re.search(r"\w", token):
+        wanted.append(slugify(token))
+    matches: list[Path] = []
+    for text in wanted:
+        matches = [e for e in entries if e.name.lower().startswith(text)]
+        if not matches:
+            matches = [e for e in entries if text in e.name.lower()]
+        if matches:
+            break
 
     if len(matches) == 1:
         return matches[0]
