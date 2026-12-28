@@ -200,6 +200,18 @@ class TestRequestConstruction(SummarizeTestCase):
         self.assertEqual(self.fake.Anthropic.instances, [])
 
 
+    def test_a_recording_without_speech_is_never_sent(self):
+        from scribe.transcribe.merge import render_markdown
+
+        (self.session / "transcript.md").write_text(
+            render_markdown([], title="Budget sync", duration_seconds=930), encoding="utf-8"
+        )
+        with self.assertRaisesRegex(SummarizeError, "no speech was found"):
+            summarize_session(self.session, self.cfg())
+        self.assertEqual(self.fake.Anthropic.instances, [])
+        self.assertFalse((self.session / "summary.md").exists())
+
+
 class TestOutput(SummarizeTestCase):
     def test_summary_file_has_header_and_body(self):
         result = summarize_session(self.session, self.cfg())
