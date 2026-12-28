@@ -66,8 +66,7 @@ def cmd_devices(_args) -> int:
 def _remove_if_empty(session_dir) -> None:
     """Drop a session folder this command just created, if nothing was written to it.
 
-    Only an empty folder is ever removed: create_session_dir() reuses an
-    existing folder with the same minute and title, which may hold a recording.
+    Only an empty folder is ever removed, so a recording can't be.
     """
     try:
         if not any(session_dir.iterdir()):
