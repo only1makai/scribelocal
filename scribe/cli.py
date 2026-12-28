@@ -17,7 +17,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from .config import load_config
+from .config import ConfigError, load_config
 from .interrupt import StopOnCtrlC
 from .session import create_session_dir, list_sessions, resolve_session, write_meta
 
@@ -583,7 +583,11 @@ def main(argv: list[str] | None = None) -> int:
     watch.set_defaults(func=cmd_watch)
 
     args = parser.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except ConfigError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

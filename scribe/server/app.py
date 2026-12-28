@@ -23,7 +23,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from ..config import WHISPER_MODELS, load_config, set_config_values
+from ..config import ConfigError, WHISPER_MODELS, load_config, set_config_values
 from ..inbox import InboxSettings, InboxWatcher
 from ..session import list_sessions
 from ..summarize import TEMPLATES
@@ -344,5 +344,10 @@ def create_app() -> FastAPI:
             "devices": devices,
             "has_loopback": any(d["is_loopback"] for d in devices),
         }
+
+    @app.exception_handler(ConfigError)
+    async def explain_config_mistake(_request, exc: ConfigError) -> JSONResponse:
+        # Settings are read again on every request, so this can appear while running.
+        return JSONResponse({"detail": str(exc)}, status_code=500)
 
     return app

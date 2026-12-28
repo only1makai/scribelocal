@@ -227,6 +227,14 @@ class TestSettings(ServerTestCase):
         self.assertTrue(any("HF_TOKEN" in note for note in res["notes"]))
 
 
+class TestConfigMistakes(ServerTestCase):
+    def test_a_mistake_made_while_running_is_explained(self):
+        self.config_path.write_text("audio: [\n", encoding="utf-8")
+        res = self.client.get("/api/sessions")
+        self.assertEqual(res.status_code, 500)
+        self.assertIn("config.yaml has a mistake", res.json()["detail"])
+
+
 class TestProcessing(ServerTestCase):
     def wait_for_job(self, job_id, timeout=10.0):
         deadline = time.monotonic() + timeout

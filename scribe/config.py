@@ -96,11 +96,17 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
+class ConfigError(ValueError):
+    """A settings file that can't be used. The message is meant to be shown as-is."""
+
+
 def _deep_merge(base: dict, override: dict) -> dict:
     out = copy.deepcopy(base)
     for key, value in override.items():
         if isinstance(value, dict) and isinstance(out.get(key), dict):
             out[key] = _deep_merge(out[key], value)
+        elif value is None and isinstance(out.get(key), dict):
+            pass  # a section with every line removed or commented out: keep the defaults
         else:
             out[key] = value
     return out
@@ -134,15 +140,49 @@ class Config:
 def _read_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
-    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    text = path.read_text(encoding="utf-8")
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        where = f" on line {mark.line + 1}" if mark else ""
+        line = text.splitlines()[mark.line] if mark and mark.line < len(text.splitlines()) else ""
+        shown = f"\n  {line.strip()}" if line.strip() else ""
+        reason = getattr(exc, "problem", None) or "it is not valid YAML"
+        hint = f"\n{_QUOTES_HINT}" if '"' in line and "\\" in line else ""
+        raise ConfigError(f"{path} has a mistake{where}: {reason}.{shown}{hint}") from exc
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ConfigError(
+            f"{path} should hold sections such as `audio:` with settings indented under them."
+        )
+    return data
+
+
+_QUOTES_HINT = (
+    "In double quotes a backslash starts a special character. "
+    "Use single quotes for Windows paths: 'D:\\notes'"
+)
+
+
+def _check_paths(data: dict[str, Any], source: Path) -> None:
+    """Catch "D:\\notes" in double quotes, which YAML quietly reads as D: + newline + otes."""
+    paths = data.get("paths")
+    for key, value in (paths.items() if isinstance(paths, dict) else ()):
+        if isinstance(value, str) and any(ord(ch) < 32 for ch in value):
+            raise ConfigError(f"paths.{key} in {source} is not a usable folder.\n{_QUOTES_HINT}")
 
 
 def load_config(path: Path | None = None) -> Config:
     """Load settings. An explicit `path` is read alone, without config.local.yaml."""
     load_dotenv(PROJECT_ROOT / ".env")
-    data = _deep_merge(DEFAULTS, _read_yaml(path or PROJECT_ROOT / "config.yaml"))
-    if path is None:
-        data = _deep_merge(data, _read_yaml(PROJECT_ROOT / "config.local.yaml"))
+    data = DEFAULTS
+    names = [path] if path else [PROJECT_ROOT / "config.yaml", PROJECT_ROOT / "config.local.yaml"]
+    for source in names:
+        settings = _read_yaml(source)
+        _check_paths(settings, source)
+        data = _deep_merge(data, settings)
     return Config(data)
 
 
