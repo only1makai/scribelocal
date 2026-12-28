@@ -33,6 +33,11 @@ audio:
                            # the keepalive at a different endpoint than the loopback - the
                            # system track then drops silent gaps and drifts off the mic.
   chunk_frames: 4096       # frames per buffer written to disk
+  silence_warn_seconds: 30 # warn when a track has had no sound for this long.
+                           # 0 = never warn (e.g. mic-only use, where the
+                           # system track is meant to be silent)
+  silence_threshold_dbfs: -60  # peaks below this count as no sound
+  silence_repeat_seconds: 300  # while a track stays silent, warn again this often
 
 whisper:
   model: medium            # tiny | base | small | medium | large-v3

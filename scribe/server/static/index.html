@@ -169,6 +169,10 @@
   .status-dot.off { background:#4a5058; }
   .warn { border:1px solid #ffb45455; background:#ffb45411; color:var(--accent);
           border-radius:8px; padding:10px 14px; font-size:13px; margin-bottom:16px; }
+  .warn.silent { border-color:var(--rec); background:#ff4d4d1f; color:#ffb3b3;
+                 font-size:15px; font-weight:600; }
+  .meter-row.silent .meter { border-color:var(--rec); }
+  .meter-row.silent .dev { color:var(--rec); }
   #toasts { position:fixed; right:18px; bottom:18px; display:flex;
             flex-direction:column; gap:8px; z-index:50; max-width:min(460px,80vw); }
   .toast { border-radius:8px; padding:11px 15px; font-size:13px; border:1px solid var(--line);
@@ -197,6 +201,8 @@
 </header>
 
 <main>
+  <!-- Outside the views so it shows whichever one is open. -->
+  <div id="silenceWarn" role="alert"></div>
   <!-- ============================================================ RECORD -->
   <section class="view active" id="view-record">
     <div id="recWarn"></div>
@@ -441,6 +447,7 @@ $("recBtn").addEventListener("click", async () => {
     if (state.recording) {
       const done = await api("/api/record/stop", { method: "POST" });
       toast(`saved ${done.session} (${clock(done.duration_seconds)})`, "ok");
+      (done.warnings || []).forEach((w) => toast(w, "error"));
       await refreshStatus();
       offerProcessing(done);
     } else {
@@ -482,7 +489,7 @@ function renderMeters(tracks) {
     return;
   }
   box.innerHTML = tracks.map((t) => `
-    <div class="meter-row">
+    <div class="meter-row" data-row="${escapeHtml(t.label)}">
       <div class="meter-head">
         <span class="name">${escapeHtml(t.label)}</span>
         <span class="dev" title="${escapeHtml(t.device)}">${escapeHtml(t.device)}</span>
@@ -497,7 +504,25 @@ function updateMeters(tracks) {
   for (const t of tracks) {
     const fill = document.querySelector(`.fill[data-meter="${CSS.escape(t.label)}"]`);
     if (fill) fill.style.width = Math.min(100, (t.level || 0) * 100).toFixed(1) + "%";
+    const row = document.querySelector(`.meter-row[data-row="${CSS.escape(t.label)}"]`);
+    if (!row) continue;
+    row.classList.toggle("silent", Boolean(t.silence_warning));
+    row.querySelector(".dev").textContent =
+      t.silence_warning ? `no sound for ${clock(t.silent_seconds)}` : t.device;
   }
+}
+
+// The tab title changes too: during a call this page is usually behind another
+// window, where a banner alone would go as unseen as the flat meter did.
+let silenceShown = "";
+function renderSilence(tracks) {
+  const messages = (tracks || []).map((t) => t.silence_warning).filter(Boolean);
+  const key = messages.join("\n");
+  if (key === silenceShown) return;  // rewriting it would re-announce the alert
+  silenceShown = key;
+  $("silenceWarn").innerHTML = messages
+    .map((m) => `<div class="warn silent">${escapeHtml(m)}</div>`).join("");
+  document.title = messages.length ? "⚠ NO SOUND - ScribeLocal" : "ScribeLocal";
 }
 
 let meterSignature = "";
@@ -516,6 +541,7 @@ async function refreshStatus() {
   $("recBtn").classList.toggle("recording", rec.recording);
   $("recBtnLabel").textContent = rec.recording ? "STOP" : "RECORD";
   $("title").disabled = rec.recording;
+  renderSilence(rec.recording ? rec.tracks : null);
   $("template").disabled = rec.recording;
 
   if (rec.recording) {

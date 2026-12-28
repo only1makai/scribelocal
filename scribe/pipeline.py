@@ -58,6 +58,7 @@ def process_session(
     summarize: bool = True,
     template: str | None = None,
     model: str | None = None,
+    whisper_model: str | None = None,
     force: bool = False,
     notify: Notify | None = None,
 ) -> ProcessOutcome:
@@ -66,6 +67,9 @@ def process_session(
     Existing outputs are left alone unless `force` is set. Errors from the
     underlying modules (TranscriptionError, SummarizeError) propagate untouched -
     callers decide how to present them.
+
+    `model` is the Claude model for the summary; `whisper_model` is the local
+    speech model. Both override config.yaml for this run only.
     """
     say = notify or (lambda _msg: None)
     outcome = ProcessOutcome(session_dir=session_dir)
@@ -77,7 +81,9 @@ def process_session(
             outcome.transcript_path = transcript_path
             outcome.transcript_skipped = True
         else:
-            result = transcribe_session(session_dir, cfg, notify=say)
+            result = transcribe_session(
+                session_dir, cfg, whisper_model=whisper_model, notify=say
+            )
             outcome.transcript_path = result.path
             outcome.merge_stats = result.stats.as_dict()
             outcome.warnings.extend(result.warnings)
