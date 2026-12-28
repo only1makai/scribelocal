@@ -127,6 +127,7 @@ docs/reference.md
 scribe/
   cli.py                     # entry point; cmd_record, process, etc.
   audio/recorder.py          # dual-track capture; stop() closes streams and finalizes WAVs
+  audio/resample.py          # device audio to 16 kHz mono while recording, numpy only
   summarize/__init__.py      # Anthropic call + error handling
   summarize/templates.py     # the five templates; sales-call is the flagship
   server/app.py              # FastAPI app (create_app)
@@ -188,7 +189,7 @@ session resolver. Read them before assuming their structure.
 | `anthropic>=1.6.0` floor | The exact version tested live. Normal installs upgrade cleanly. |
 | `watchfiles` removed from `server` | It was never imported. |
 | Raw audio never leaves the machine | This is the core privacy claim. |
-| Storage moves to **16 kHz mono** WAV (approved, not yet built) | Whisper resamples to 16 kHz mono internally, so 48 kHz stereo capture only wastes disk (~1 GB/hour today). |
+| Recordings are saved as **16 kHz mono** WAV; older 48 kHz ones are left as they are | Whisper resamples to 16 kHz mono internally, so saving 48 kHz stereo only wastes disk. |
 | Audio deletion and compression (Opus/FLAC) are **not** approved | The owner wants to keep audio for now. |
 
 ---
