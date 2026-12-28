@@ -216,6 +216,7 @@ class TestRecordStop(CleanStopTestCase):
         with self.assertRaises(OSError):
             self.record(duration=0.01)
         self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+        self.assertTrue(self.audio.terminated)
 
     def test_works_off_the_main_thread(self):
         # signal.signal() raises ValueError there; recording must not.
