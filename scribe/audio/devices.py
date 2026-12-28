@@ -96,7 +96,7 @@ def match_device_name(name: str, candidates: list[DeviceInfo], role: str) -> Dev
         raise DeviceSelectionError(
             f'No {label} matching "{name}" ({key}). Available:\n'
             f"{_listing(candidates)}\n"
-            f"Run `scribe devices` and set {key} in config.yaml to a name or index from that list."
+            f"Run `scribe devices` and set {key} in config.local.yaml to a name or index from that list."
         )
     raise DeviceSelectionError(
         f'"{name}" matches {len(matches)} {label}s ({key}):\n'
@@ -143,7 +143,17 @@ def resolve_device(p: pyaudio.PyAudio, spec: int | str, role: str) -> DeviceInfo
 def get_default_mic(p: pyaudio.PyAudio, override: int | str | None = None) -> DeviceInfo:
     if override is not None:
         return resolve_device(p, override, "mic")
-    return _to_info(p.get_default_input_device_info(), is_loopback=False)
+    try:
+        raw = p.get_default_input_device_info()
+    except OSError as exc:  # PortAudio's answer when Windows has no default input
+        candidates = [d for d in _wasapi_devices(p) if not d.is_loopback]
+        raise DeviceSelectionError(
+            f"Windows has no default microphone ({exc}). Available microphones:\n"
+            f"{_listing(candidates)}\n"
+            f"Connect one or choose a default input in Windows sound settings, or set "
+            f"audio.mic_device to a name from this list."
+        ) from exc
+    return _to_info(raw, is_loopback=False)
 
 
 def get_default_loopback(
