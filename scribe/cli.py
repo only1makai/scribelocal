@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timezone
 
 from .config import load_config
+from .interrupt import StopOnCtrlC
 from .session import create_session_dir, list_sessions, resolve_session, write_meta
 
 
@@ -103,10 +104,10 @@ def cmd_record(args) -> int:
         print(f"  [{track.label}] {track.device.name} @ {track.device.sample_rate} Hz")
     print("Recording... Ctrl+C to stop.")
 
-    recorder.start()
-    started_iso = datetime.now(timezone.utc).isoformat()
-    try:
-        while True:
+    with StopOnCtrlC() as ctrl_c:
+        recorder.start()
+        started_iso = datetime.now(timezone.utc).isoformat()
+        while not ctrl_c.requested:
             time.sleep(0.2)
             elapsed = recorder.elapsed()
             meters = "  ".join(_track_meter(t) for t in recorder.tracks)
@@ -115,22 +116,21 @@ def cmd_record(args) -> int:
             print(f"\r  {mins:02d}:{secs:02d}  {meters}", end="", flush=True)
             if args.duration and elapsed >= args.duration:
                 break
-    except KeyboardInterrupt:
-        pass
-    print("\nStopping...")
-    silent = silent_recording_warnings(recorder.tracks)
-    stats = recorder.stop()
+        ctrl_c.saving = True
+        print("\nStopping and saving, don't press Ctrl+C again...")
+        silent = silent_recording_warnings(recorder.tracks)
+        stats = recorder.stop()
 
-    write_meta(
-        session_dir,
-        title=title,
-        started_at=started_iso,
-        duration_seconds=max(t["seconds"] for t in stats.values()),
-        template=args.template or cfg.get("summarize.template"),
-        tracks=stats,
-        status="recorded",
-        mode="record",
-    )
+        write_meta(
+            session_dir,
+            title=title,
+            started_at=started_iso,
+            duration_seconds=max(t["seconds"] for t in stats.values()),
+            template=args.template or cfg.get("summarize.template"),
+            tracks=stats,
+            status="recorded",
+            mode="record",
+        )
     for label, t in stats.items():
         print(f"  [{label}] {t['seconds']}s -> {t['path']}")
     for message in silent:
@@ -319,10 +319,10 @@ def cmd_live(args) -> int:
     print("Recording + live transcript... Ctrl+C to stop.")
     if engine is not None:
         engine.start()
-    recorder.start()
-    started_iso = datetime.now(timezone.utc).isoformat()
-    try:
-        while True:
+    with StopOnCtrlC() as ctrl_c:
+        recorder.start()
+        started_iso = datetime.now(timezone.utc).isoformat()
+        while not ctrl_c.requested:
             time.sleep(0.2)
             elapsed = recorder.elapsed()
             meters = "  ".join(_track_meter(t) for t in recorder.tracks)
@@ -332,28 +332,29 @@ def cmd_live(args) -> int:
                 print(f"\r  {mins:02d}:{secs:02d}  {meters}", end="", flush=True)
             if args.duration and elapsed >= args.duration:
                 break
-    except KeyboardInterrupt:
-        pass
-    print("\nStopping...")
-    silent = silent_recording_warnings(recorder.tracks)
-    stats = recorder.stop()  # joins the writer threads - every tap has now seen every buffer
-    live_stats = live.stop()
-    suggest_stats = engine.stop() if engine is not None else None
+        ctrl_c.saving = True
+        print("\nStopping and saving, don't press Ctrl+C again...")
+        silent = silent_recording_warnings(recorder.tracks)
+        stats = recorder.stop()  # joins the writer threads - every tap has now seen every buffer
+        # Written before the live transcript and suggestions wind down, which can
+        # take a while: closing the window in the meantime must not lose this.
+        write_meta(
+            session_dir,
+            title=title,
+            started_at=started_iso,
+            duration_seconds=max(t["seconds"] for t in stats.values()),
+            template=args.template or cfg.get("summarize.template"),
+            tracks=stats,
+            status="recorded",
+            mode="live",
+            live_model=live_settings.model,
+            context_docs=context.as_meta() if context else None,
+        )
+        print("Recording saved. Finishing the live transcript...")
+        live_stats = live.stop()
+        suggest_stats = engine.stop() if engine is not None else None
+        write_meta(session_dir, live_stats=live_stats, suggestions=suggest_stats)
 
-    write_meta(
-        session_dir,
-        title=title,
-        started_at=started_iso,
-        duration_seconds=max(t["seconds"] for t in stats.values()),
-        template=args.template or cfg.get("summarize.template"),
-        tracks=stats,
-        status="recorded",
-        mode="live",
-        live_model=live_settings.model,
-        live_stats=live_stats,
-        context_docs=context.as_meta() if context else None,
-        suggestions=suggest_stats,
-    )
     for label, t in stats.items():
         print(f"  [{label}] {t['seconds']}s -> {t['path']}")
     for label, s in live_stats.items():
@@ -460,7 +461,24 @@ def cmd_serve(args) -> int:
         serve(host=host, port=port)
     except KeyboardInterrupt:
         pass
+    with StopOnCtrlC() as ctrl_c:
+        ctrl_c.saving = True
+        _save_browser_recording()
     return 0
+
+
+def _save_browser_recording() -> None:
+    """Finish a recording started in the web UI that was still running at exit."""
+    from .server.recording import RecordingError, recorder_state
+
+    if not recorder_state.is_recording:
+        return
+    print("\nA recording is still running. Saving it, don't press Ctrl+C again...")
+    try:
+        saved = recorder_state.stop()
+    except RecordingError:
+        return  # the browser's own Stop finished first
+    print(f"Saved. Process it with:  scribe process {saved['session']}")
 
 
 def cmd_list(_args) -> int:
