@@ -88,18 +88,33 @@ class DualRecorder:
             ))
 
     def start(self) -> None:
+        """Open every device and start recording, or raise with nothing left running."""
         self.session_dir.mkdir(parents=True, exist_ok=True)
         try:
             if any(t.label == "system" for t in self.tracks):
                 self._start_keepalive()
             for track in self.tracks:
-                self._start_track(track)
+                self._open_track(track)
         except BaseException:
-            # Nobody calls stop() on a recorder that didn't start, so whatever
-            # did open would stay open, along with its WAV file.
-            self.stop()
+            self._abandon()
             raise
+        # Audio has been queueing since each stream opened. Writing starts only
+        # now, so a start that fails has put no sound on disk.
+        for track in self.tracks:
+            track.writer.start()
         self.started_at = time.time()
+
+    def _abandon(self) -> None:
+        """Undo a start() that failed partway.
+
+        One device refusing to open doesn't stop the others: without this the
+        microphone would keep recording after the user was told it hadn't started.
+        """
+        self._release_devices()
+        for track in self.tracks:
+            if track.wav is not None:
+                track.wav.close()
+                track.path.unlink(missing_ok=True)  # a header and no audio
 
     def _start_keepalive(self) -> None:
         """Play continuous silence to the default output.
@@ -129,7 +144,7 @@ class DualRecorder:
                 + "Could not start silence keepalive - system track may drop silent gaps."
             )
 
-    def _start_track(self, track: Track) -> None:
+    def _open_track(self, track: Track) -> None:
         channels = min(2, track.device.channels)
         wav = wave.open(str(track.path), "wb")
         wav.setnchannels(channels)
@@ -146,7 +161,6 @@ class DualRecorder:
                 track.frames_written += len(buf) // (SAMPLE_WIDTH * channels)
 
         track.writer = threading.Thread(target=writer, name=f"writer-{track.label}", daemon=True)
-        track.writer.start()
 
         def callback(in_data, frame_count, time_info, status):
             track.buffers.put(in_data)
@@ -160,15 +174,22 @@ class DualRecorder:
             return (None, pyaudio.paContinue)
 
         track.silence.start()
-        track.stream = self._p.open(
-            format=SAMPLE_FORMAT,
-            channels=channels,
-            rate=track.device.sample_rate,
-            input=True,
-            input_device_index=track.device.index,
-            frames_per_buffer=self.chunk_frames,
-            stream_callback=callback,
-        )
+        try:
+            track.stream = self._p.open(
+                format=SAMPLE_FORMAT,
+                channels=channels,
+                rate=track.device.sample_rate,
+                input=True,
+                input_device_index=track.device.index,
+                frames_per_buffer=self.chunk_frames,
+                stream_callback=callback,
+            )
+        except OSError as exc:
+            raise OSError(
+                f'could not open the {track.label} device "{track.device.name}" ({exc}). '
+                f"Another program may be using it, or Windows privacy settings may be "
+                f"blocking microphone access for desktop apps."
+            ) from exc
 
     def elapsed(self) -> float:
         return time.time() - self.started_at if self.started_at else 0.0
@@ -187,11 +208,7 @@ class DualRecorder:
                 track.writer.join(timeout=10)
             if track.wav is not None:
                 track.wav.close()
-        for stream in [t.stream for t in self.tracks] + [self._keepalive]:
-            if stream is not None:
-                self._release(stream.stop_stream)
-                self._release(stream.close)
-        self._release(self._p.terminate)
+        self._release_devices()
         return {
             track.label: {
                 "path": str(track.path),
@@ -201,6 +218,13 @@ class DualRecorder:
             }
             for track in self.tracks
         }
+
+    def _release_devices(self) -> None:
+        for stream in [t.stream for t in self.tracks] + [self._keepalive]:
+            if stream is not None:
+                self._release(stream.stop_stream)
+                self._release(stream.close)
+        self._release(self._p.terminate)
 
     @staticmethod
     def _release(step) -> None:

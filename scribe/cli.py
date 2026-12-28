@@ -75,6 +75,17 @@ def _remove_if_empty(session_dir) -> None:
         pass
 
 
+def _start_recorder(recorder, session_dir) -> bool:
+    """Start recording, or say why it couldn't and leave no trace of the attempt."""
+    try:
+        recorder.start()
+    except OSError as exc:
+        print(f"ERROR: nothing is being recorded: {exc}", file=sys.stderr)
+        _remove_if_empty(session_dir)
+        return False
+    return True
+
+
 def cmd_record(args) -> int:
     from .audio.devices import DeviceSelectionError
     from .audio.recorder import DualRecorder
@@ -101,10 +112,10 @@ def cmd_record(args) -> int:
     print(f"Session: {session_dir}")
     for track in recorder.tracks:
         print(f"  [{track.label}] {track.device.name} @ {track.device.sample_rate} Hz")
-    print("Recording... Ctrl+C to stop.")
-
     with StopOnCtrlC() as ctrl_c:
-        recorder.start()
+        if not _start_recorder(recorder, session_dir):
+            return 2
+        print("Recording... Ctrl+C to stop.")
         started_iso = datetime.now(timezone.utc).isoformat()
         while not ctrl_c.requested:
             time.sleep(0.2)
@@ -315,11 +326,12 @@ def cmd_live(args) -> int:
             pass
         return 1
 
-    print("Recording + live transcript... Ctrl+C to stop.")
-    if engine is not None:
-        engine.start()
     with StopOnCtrlC() as ctrl_c:
-        recorder.start()
+        if not _start_recorder(recorder, session_dir):
+            return 2
+        print("Recording + live transcript... Ctrl+C to stop.")
+        if engine is not None:
+            engine.start()
         started_iso = datetime.now(timezone.utc).isoformat()
         while not ctrl_c.requested:
             time.sleep(0.2)
