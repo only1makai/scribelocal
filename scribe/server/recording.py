@@ -38,7 +38,16 @@ class RecordingManager:
     def is_recording(self) -> bool:
         return self._recorder is not None
 
-    def start(self, cfg, title: str | None, template: str | None) -> dict:
+    def start(
+        self,
+        cfg,
+        title: str | None,
+        template: str | None,
+        mic_device: str | None = None,
+        loopback_device: str | None = None,
+    ) -> dict:
+        """Start recording. A device picked here is used once and never saved."""
+        from ..audio.devices import DeviceSelectionError
         from ..audio.recorder import DualRecorder
 
         with self._lock:
@@ -55,8 +64,8 @@ class RecordingManager:
             try:
                 recorder = DualRecorder(
                     session_dir,
-                    mic_device=cfg.get("audio.mic_device"),
-                    loopback_device=cfg.get("audio.loopback_device"),
+                    mic_device=mic_device or cfg.get("audio.mic_device"),
+                    loopback_device=loopback_device or cfg.get("audio.loopback_device"),
                     chunk_frames=cfg.get("audio.chunk_frames", 4096),
                     silence=SilenceSettings.from_config(cfg),
                 )
@@ -69,6 +78,13 @@ class RecordingManager:
                         session_dir.rmdir()
                 except OSError:
                     pass
+                if isinstance(exc, DeviceSelectionError) and (mic_device or loopback_device):
+                    # The usual message explains config.yaml, which wasn't involved.
+                    picked = " and ".join(f'"{n}"' for n in (mic_device, loopback_device) if n)
+                    raise RecordingError(
+                        f"could not start recording: {picked} can't be used. A device may have "
+                        f"been unplugged, or two may share a name. Choose again."
+                    ) from exc
                 raise RecordingError(f"could not start recording: {exc}") from exc
 
             self._recorder = recorder

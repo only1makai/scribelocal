@@ -173,6 +173,46 @@ def get_default_loopback(
         return None
 
 
+def output_behind_loopback(p: pyaudio.PyAudio, loopback: DeviceInfo) -> dict | None:
+    """The speakers or headphones a loopback device listens to, or None if not found.
+
+    pyaudiowpatch names a loopback after its output, with " [Loopback]" added.
+    """
+    wanted = loopback.name.removesuffix("[Loopback]").strip()
+    try:
+        wasapi_index = p.get_host_api_info_by_type(pyaudio.paWASAPI)["index"]
+    except OSError:
+        return None
+    for i in range(p.get_device_count()):
+        raw = p.get_device_info_by_index(i)
+        if (
+            raw["hostApi"] == wasapi_index
+            and raw.get("maxOutputChannels", 0) > 0
+            and raw["name"].strip() == wanted
+        ):
+            return raw
+    return None
+
+
+def names_used_by_default(mic: int | str | None, loopback: int | str | None) -> dict:
+    """What a recording uses when nothing is picked: {"mic": ..., "loopback": ...}.
+
+    A name is None when that device can't be found.
+    """
+    names: dict[str, str | None] = {"mic": None, "loopback": None}
+    with pyaudio.PyAudio() as p:
+        for role, find, spec in (
+            ("mic", get_default_mic, mic),
+            ("loopback", get_default_loopback, loopback),
+        ):
+            try:
+                device = find(p, spec)
+            except DeviceSelectionError:
+                continue
+            names[role] = device.name if device else None
+    return names
+
+
 def list_devices() -> list[DeviceInfo]:
     """All input-capable devices, loopbacks flagged."""
     with pyaudio.PyAudio() as p:

@@ -418,6 +418,8 @@ class FakeRecorder:
         self.session_dir = Path(session_dir)
         self.warning = None
         self.silence = silence
+        self.mic_device = mic_device
+        self.loopback_device = loopback_device
         self.tracks = [FakeTrack("mic", "Fake Mic"), FakeTrack("system", "Fake Loopback")]
         self.started = False
         self.saving = True
@@ -462,6 +464,31 @@ class TestRecording(ServerTestCase):
         status = self.client.get("/api/status").json()
         self.assertFalse(status["recording"]["recording"])
         self.assertIsNone(status["job"])
+
+    def test_picked_devices_are_used_once_and_not_saved(self):
+        before = {p.name: p.read_bytes() for p in self.root.glob("*.yaml")}
+        picked = {"mic_device": "Microphone (USB)", "loopback_device": "Headphones [Loopback]"}
+        self.assertEqual(self.client.post("/api/record/start", json=picked).status_code, 200)
+        self.client.post("/api/record/stop", json={})
+        self.client.post("/api/record/start", json={})
+        first, second = FakeRecorder.instances
+        self.assertEqual((first.mic_device, first.loopback_device), tuple(picked.values()))
+        self.assertEqual((second.mic_device, second.loopback_device), (None, None))
+        self.assertEqual({p.name: p.read_bytes() for p in self.root.glob("*.yaml")}, before)
+
+    def test_a_picked_device_that_is_gone_starts_nothing(self):
+        import scribe.audio.recorder as recorder_module
+        from scribe.audio.devices import DeviceSelectionError
+
+        def unplugged(*_args, **_kwargs):
+            raise DeviceSelectionError("No microphone matching (audio.mic_device)")
+
+        recorder_module.DualRecorder = unplugged
+        res = self.client.post("/api/record/start", json={"mic_device": "Microphone (USB)"})
+        self.assertEqual(res.status_code, 409)
+        self.assertIn('"Microphone (USB)" can\'t be used', res.json()["detail"])
+        self.assertNotIn("audio.mic_device", res.json()["detail"])
+        self.assertFalse(self.client.get("/api/status").json()["recording"]["recording"])
 
     def test_record_start_stop_writes_a_session(self):
         started = self.client.post(

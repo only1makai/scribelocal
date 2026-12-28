@@ -8,10 +8,12 @@ Run with:  python -m unittest discover tests
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -232,7 +234,7 @@ class TestListing(unittest.TestCase):
         self.assertEqual(listed, [0, 1, 2, 3, 4])
 
 
-class TestDualRecorderSelection(unittest.TestCase):
+class RecorderTestCase(unittest.TestCase):
     """DualRecorder wiring, with PyAudio swapped for the fake."""
 
     def setUp(self):
@@ -249,6 +251,8 @@ class TestDualRecorderSelection(unittest.TestCase):
         self.recorder_module.pyaudio.PyAudio = self._saved
         self._tmp.cleanup()
 
+
+class TestDualRecorderSelection(RecorderTestCase):
     def test_names_pick_the_intended_tracks(self):
         rec = self.recorder_module.DualRecorder(
             self.session_dir, mic_device="Brio", loopback_device="Realtek"
@@ -265,6 +269,73 @@ class TestDualRecorderSelection(unittest.TestCase):
             self.recorder_module.DualRecorder(self.session_dir, mic_device="Yeti")
         self.assertTrue(self.fake.terminated)
         self.assertFalse(self.session_dir.exists(), "constructor must not create the folder")
+
+
+class TestKeepalive(RecorderTestCase):
+    """Silence has to play to the output the system track listens to."""
+
+    def start(self, **kwargs):
+        opened = []
+
+        def open_stream(**options):
+            opened.append(options)
+            return SimpleNamespace(stop_stream=lambda: None, close=lambda: None)
+
+        self.fake.open = open_stream
+        self.fake.get_default_output_device_info = lambda: self.fake.table[5]
+        rec = self.recorder_module.DualRecorder(self.session_dir, **kwargs)
+        rec.start()
+        rec.stop()
+        return rec, [o for o in opened if o.get("output")]
+
+    def test_the_default_output_is_opened_as_before(self):
+        for picked in (None, "Speakers (Realtek(R) Audio) [Loopback]"):
+            with self.subTest(picked=picked):
+                rec, (keepalive,) = self.start(loopback_device=picked)
+                self.assertEqual(keepalive["output_device_index"], 5)
+                self.assertEqual(keepalive["channels"], 2)
+                self.assertIsNone(rec.warning)
+
+    def test_another_output_gets_its_own_silence(self):
+        self.fake.table += [
+            {**_dev(7, "Headphones (USB)", 0, host=MME), "maxOutputChannels": 2},
+            {**_dev(8, "Headphones (USB)", 0, rate=44100), "maxOutputChannels": 6},
+            _dev(9, "Headphones (USB) [Loopback]", 2, loopback=True),
+        ]
+        rec, (keepalive,) = self.start(loopback_device="Headphones (USB) [Loopback]")
+        self.assertEqual(keepalive["output_device_index"], 8)
+        self.assertEqual((keepalive["rate"], keepalive["channels"]), (44100, 6))
+        silence, _flag = keepalive["stream_callback"](None, 10, None, 0)
+        self.assertEqual(silence, bytes(10 * 2 * 6))
+        self.assertIsNone(rec.warning)
+
+    def test_an_output_that_cannot_be_found_is_a_warning(self):
+        rec, keepalives = self.start(loopback_device="Elgato")
+        self.assertEqual(keepalives, [])
+        self.assertIn("may drop silent gaps", rec.warning)
+
+
+class TestNamesUsedByDefault(unittest.TestCase):
+    def names(self, fake, **configured):
+        saved = devices.pyaudio.PyAudio
+        devices.pyaudio.PyAudio = lambda: contextlib.nullcontext(fake)
+        self.addCleanup(setattr, devices.pyaudio, "PyAudio", saved)
+        return devices.names_used_by_default(**{"mic": None, "loopback": None, **configured})
+
+    def test_windows_defaults(self):
+        self.assertEqual(self.names(FakePyAudio()), {
+            "mic": "Microphone (Brio 101)",
+            "loopback": "Speakers (Realtek(R) Audio) [Loopback]",
+        })
+
+    def test_a_configured_name_is_resolved(self):
+        self.assertEqual(self.names(FakePyAudio(), mic="Oculus")["mic"],
+                         "Headset Microphone (Oculus Virtual Audio Device)")
+
+    def test_a_missing_device_does_not_hide_the_other(self):
+        self.assertEqual(self.names(FakePyAudio(default_loopback=None), mic="Yeti"),
+                         {"mic": None, "loopback": None})
+        self.assertIsNotNone(self.names(FakePyAudio(), mic="Yeti")["loopback"])
 
 
 if __name__ == "__main__":

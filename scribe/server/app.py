@@ -39,6 +39,9 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 class StartRecording(BaseModel):
     title: str | None = None
     template: str | None = None
+    # Device names, for this recording only. None means the usual device.
+    mic_device: str | None = None
+    loopback_device: str | None = None
 
 
 class ProcessRequest(BaseModel):
@@ -259,7 +262,13 @@ def create_app(host: str = "127.0.0.1") -> FastAPI:
                 detail=f"'{job.session}' is still processing - wait for it to finish",
             )
         try:
-            return recorder_state.start(cfg, body.title, body.template)
+            return recorder_state.start(
+                cfg,
+                body.title,
+                body.template,
+                mic_device=body.mic_device,
+                loopback_device=body.loopback_device,
+            )
         except RecordingError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -359,11 +368,17 @@ def create_app(host: str = "127.0.0.1") -> FastAPI:
 
     @app.get("/api/devices")
     def get_devices() -> dict[str, Any]:
-        """Audio device readout - the first thing to check when a track is missing."""
+        """Every device, and which ones a recording uses when none are picked."""
         if recorder_state.is_recording:
             return {"available": False, "reason": "recording in progress", "devices": []}
         try:
-            from ..audio.devices import list_devices
+            from ..audio.devices import list_devices, names_used_by_default
+
+            cfg = load_config()
+            configured = {
+                "mic": cfg.get("audio.mic_device"),
+                "loopback": cfg.get("audio.loopback_device"),
+            }
 
             devices = [
                 {
@@ -375,11 +390,16 @@ def create_app(host: str = "127.0.0.1") -> FastAPI:
                 }
                 for d in list_devices()
             ]
+            defaults = {
+                role: {"name": name, "configured": configured[role] is not None}
+                for role, name in names_used_by_default(**configured).items()
+            }
         except Exception as exc:
             return {"available": False, "reason": str(exc), "devices": []}
         return {
             "available": True,
             "devices": devices,
+            "defaults": defaults,
             "has_loopback": any(d["is_loopback"] for d in devices),
         }
 
