@@ -30,6 +30,9 @@ from .segments import Segment
 # meaningful - otherwise every "yeah" in the session matches every other one.
 MIN_CONTAINMENT_CHARS = 12
 
+# The whole body of a transcript in which nobody spoke. The summarizer looks for it.
+NO_SPEECH = "*(no speech detected)*"
+
 
 @dataclass
 class DedupSettings:
@@ -239,7 +242,7 @@ def render_markdown(
 
     lines += ["## Transcript", ""]
     if not segments:
-        lines += ["*(no speech detected)*", ""]
+        lines += [NO_SPEECH, ""]
         return "\n".join(lines)
 
     # Collapse consecutive turns from the same speaker into one paragraph so the
