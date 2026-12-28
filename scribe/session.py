@@ -15,26 +15,29 @@ def slugify(title: str) -> str:
     return slug or "untitled"
 
 
-def create_session_dir(
-    notes_dir: Path, title: str, when: datetime | None = None, *, unique: bool = False
-) -> Path:
-    """Create a session folder named `YYYY-MM-DD_HHMM_<slug>`.
+def create_session_dir(notes_dir: Path, title: str, when: datetime | None = None) -> Path:
+    """Create a new session folder named `YYYY-MM-DD_HHMM_<slug>`.
 
     `when` overrides the timestamp - imported recordings are stamped with when
-    they were actually recorded, not when they happened to be noticed. `unique`
-    appends a counter rather than reusing an existing folder, so two imports
-    that resolve to the same minute and title can't land on top of each other.
+    they were actually recorded, not when they happened to be noticed.
+
+    An existing folder is never reused: the recorder opens its WAVs for writing,
+    so sharing one would erase the recording already in it. The name only goes
+    down to the minute, and most recordings share a default title, so stopping
+    and starting again quickly is enough to collide. Later ones get -2, -3, ...
     """
     stamp = (when or datetime.now()).strftime("%Y-%m-%d_%H%M")
     base = f"{stamp}_{slugify(title)}"
+    notes_dir.mkdir(parents=True, exist_ok=True)
     session_dir = notes_dir / base
-    if unique:
-        counter = 2
-        while session_dir.exists():
+    counter = 2
+    while True:
+        try:
+            session_dir.mkdir()
+            return session_dir
+        except FileExistsError:
             session_dir = notes_dir / f"{base}-{counter}"
             counter += 1
-    session_dir.mkdir(parents=True, exist_ok=True)
-    return session_dir
 
 
 def write_meta(session_dir: Path, **fields) -> None:
