@@ -93,6 +93,7 @@ scribe record --title <title> --template <name>  # Ctrl+C stops; optional --dura
 scribe process <session-name>                    # transcribe + merge + summarize
 scribe process <session-name> --summarize-only   # re-run only the summary
 scribe process <session-name> --transcribe-only --force   # re-transcribe, overwriting transcript.md
+scribe process <session-name> --whisper-model small   # smaller speech model for this run only
 scribe list                                      # list sessions
 scribe serve                                     # local web UI
 scribe live                                      # live / copilot mode

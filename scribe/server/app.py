@@ -23,7 +23,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from ..config import load_config, set_config_values
+from ..config import WHISPER_MODELS, load_config, set_config_values
 from ..inbox import InboxSettings, InboxWatcher
 from ..session import list_sessions
 from ..summarize import TEMPLATES
@@ -31,7 +31,6 @@ from .jobs import JobError, job_manager
 from .recording import RecordingError, recorder_state
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-WHISPER_MODELS = ["tiny", "base", "small", "medium", "large-v3"]
 
 
 class StartRecording(BaseModel):
