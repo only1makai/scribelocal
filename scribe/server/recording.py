@@ -13,6 +13,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..audio.saving import save_failure_warnings
 from ..audio.silence import SilenceSettings, silence_warning, silent_recording_warnings
 from ..session import create_session_dir, write_meta
 
@@ -45,7 +46,12 @@ class RecordingManager:
                 raise RecordingError("a recording is already running")
 
             session_title = (title or "meeting").strip() or "meeting"
-            session_dir = create_session_dir(cfg.notes_dir, session_title)
+            try:
+                session_dir = create_session_dir(cfg.notes_dir, session_title)
+            except OSError as exc:
+                raise RecordingError(
+                    f"could not start recording: can't create a folder in {cfg.notes_dir} ({exc})"
+                ) from exc
             try:
                 recorder = DualRecorder(
                     session_dir,
@@ -90,23 +96,27 @@ class RecordingManager:
                 self._recorder = None
 
             duration = max((t["seconds"] for t in stats.values()), default=0.0)
-            write_meta(
-                session_dir,
-                title=self._title,
-                started_at=self._started_iso,
-                duration_seconds=duration,
-                template=self._template,
-                tracks=stats,
-                status="recorded",
-                mode="record",
-            )
+            problems = save_failure_warnings(recorder.tracks) + silent
+            try:
+                write_meta(
+                    session_dir,
+                    title=self._title,
+                    started_at=self._started_iso,
+                    duration_seconds=duration,
+                    template=self._template,
+                    tracks=stats,
+                    status="recorded",
+                    mode="record",
+                )
+            except OSError as exc:  # the audio is still there and can be processed
+                problems.append(f"Couldn't save the session's title and times: {exc}")
             self._last = {
                 "session": session_dir.name,
                 "path": str(session_dir),
                 "duration_seconds": duration,
                 "tracks": stats,
                 "template": self._template,
-                "warnings": silent,
+                "warnings": problems,
             }
             self._session_dir = None
             self._title = None
@@ -128,12 +138,15 @@ class RecordingManager:
             "title": self._title,
             "template": self._template,
             "warning": self._recorder.warning,
+            "saving": self._recorder.saving,
+            "save_errors": save_failure_warnings(self._recorder.tracks),
             "tracks": [
                 {
                     "label": track.label,
                     "device": track.device.name,
                     "sample_rate": track.device.sample_rate,
                     "level": round(track.level(), 4),
+                    "saving": track.save_error is None,
                     "silent_seconds": round(track.silence.silent_for(), 1),
                     "silence_warning": (
                         silence_warning(track.label, track.device.name)

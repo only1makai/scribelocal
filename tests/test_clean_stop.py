@@ -213,8 +213,9 @@ class TestRecordStop(CleanStopTestCase):
             raise OSError("device busy")
 
         self.audio.open = fail
-        with self.assertRaises(OSError):
-            self.record(duration=0.01)
+        code, _out, err = self.record(duration=0.01)
+        self.assertEqual(code, 2)
+        self.assertIn("device busy", err)
         self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
         self.assertTrue(self.audio.terminated)
 
@@ -226,6 +227,26 @@ class TestRecordStop(CleanStopTestCase):
         thread.join(timeout=10)
         self.assertEqual(results[0][0], 0)
         self.assert_session_saved()
+
+
+class TestRecordingTwiceInAMinute(CleanStopTestCase):
+    def test_the_first_recording_survives(self):
+        import scribe.session as session_module
+
+        class FrozenClock(session_module.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 1, 5, 9, 30, tzinfo=tz)
+
+        self._patch(session_module, "datetime", FrozenClock)
+        self.record(duration=0.01)
+        first = self.notes / "2026-01-05_0930_call"
+        before = (first / "audio_mic.wav").read_bytes()
+        code, out, _err = self.record(duration=0.01)
+        self.assertEqual(code, 0)
+        self.assertIn("scribe process 2026-01-05_0930_call-2", out)
+        self.assertEqual((first / "audio_mic.wav").read_bytes(), before)
+        self.assertEqual(len(list(self.notes.iterdir())), 2)
 
 
 class TestRecorderStopOrder(CleanStopTestCase):
@@ -246,6 +267,68 @@ class TestRecorderStopOrder(CleanStopTestCase):
         self.assert_session_saved()
         self.assertTrue(all(s.closed for s in self.audio.streams))
         self.assertTrue(self.audio.terminated)
+
+
+class TestFailedStart(CleanStopTestCase):
+    """The mic opens and the system track refuses to."""
+
+    def setUp(self):
+        super().setUp()
+        real_open = self.audio.open
+
+        def open_all_but_loopback(*, input_device_index=None, **kwargs):
+            if input_device_index == 1:
+                raise OSError("Unanticipated host error")
+            return real_open(**kwargs)
+
+        self.audio.open = open_all_but_loopback
+
+    def assert_nothing_left(self):
+        self.assertEqual(len(self.audio.streams), 2)  # the keepalive and the mic
+        self.assertTrue(all(s.closed for s in self.audio.streams), "a device was left open")
+        self.assertTrue(self.audio.terminated)
+        self.assertEqual(list(self.notes.iterdir()), [])
+
+    def test_record_releases_the_mic_and_says_which_device_failed(self):
+        code, out, err = self.record(duration=0.01)
+        self.assertEqual(code, 2)
+        self.assertIn('could not open the system device "Fake speakers [Loopback]"', err)
+        self.assertIn("nothing is being recorded", err)
+        self.assertNotIn("Recording...", out)
+        self.assert_nothing_left()
+
+    def test_live_releases_the_mic(self):
+        import scribe.live.stream as stream_module
+
+        class FakeLive:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def attach(self, _recorder):
+                pass
+
+        self._patch(stream_module, "LiveTranscriber", FakeLive)
+        code, _out, err = self.run_command(
+            cli.cmd_live, title="Call", duration=0.01, template=None,
+            context=None, no_suggest=True,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("could not open the system device", err)
+        self.assert_nothing_left()
+
+    def test_web_ui_releases_the_mic_and_can_start_again(self):
+        import scribe.server.recording as recording_module
+
+        manager = recording_module.RecordingManager()
+        with self.assertRaisesRegex(recording_module.RecordingError, "could not open the system"):
+            manager.start(cli.load_config(), "Call", None)
+        self.assertFalse(manager.is_recording)
+        self.assert_nothing_left()
+
+        del self.audio.open  # the device is free again
+        manager.start(cli.load_config(), "Call", None)
+        manager.stop()
+        self.assert_session_saved()
 
 
 class TestLiveStop(CleanStopTestCase):
