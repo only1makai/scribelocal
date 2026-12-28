@@ -17,7 +17,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from .config import load_config
+from .config import ConfigError, load_config
 from .interrupt import StopOnCtrlC
 from .session import create_session_dir, list_sessions, resolve_session, write_meta
 
@@ -610,7 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list", help="list sessions").set_defaults(func=cmd_list)
 
     proc = sub.add_parser("process", help="transcribe + summarize an existing recording")
-    proc.add_argument("session", help="session folder name, path, or unique prefix")
+    proc.add_argument("session", help="session title, folder name or path; part of a name is enough")
     proc.add_argument("--template", help="summary template (overrides config and meta.json)")
     proc.add_argument("--model", help="Claude model id (overrides summarize.model)")
     proc.add_argument(
@@ -643,7 +643,11 @@ def main(argv: list[str] | None = None) -> int:
     watch.set_defaults(func=cmd_watch)
 
     args = parser.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except ConfigError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

@@ -81,7 +81,7 @@ class ServerTestCase(unittest.TestCase):
         app_module.job_manager = jobs_module.job_manager
         app_module.recorder_state = recording_module.recorder_state
 
-        self.client = TestClient(create_app())
+        self.client = TestClient(create_app(), base_url="http://127.0.0.1:8321")
 
     def tearDown(self):
         import scribe.server.app as app_module
@@ -160,6 +160,48 @@ class TestPagesAndReads(ServerTestCase):
             self.assertIn(res.status_code, (400, 404), f"{bad} was not refused")
 
 
+class TestOtherWebsites(ServerTestCase):
+    """A website open in the same browser can send requests to 127.0.0.1 too."""
+
+    OWN = "http://127.0.0.1:8321"
+
+    def _stop(self, **headers):
+        # 409 = reached the endpoint, which has no recording to stop.
+        return self.client.post("/api/record/stop", headers=headers).status_code
+
+    def test_another_site_cannot_stop_a_recording(self):
+        self.assertEqual(self._stop(origin="https://example.com"), 403)
+        self.assertEqual(self._stop(origin="null"), 403)
+        self.assertEqual(self._stop(origin="http://127.0.0.1:9000"), 403)
+
+    def test_our_own_page_and_scripts_can(self):
+        self.assertEqual(self._stop(origin=self.OWN), 409)
+        self.assertEqual(self._stop(), 409)  # curl and the like send no Origin
+        self.assertEqual(self._stop(origin="http://localhost:8321", host="localhost:8321"), 409)
+        self.assertEqual(self._stop(origin="http://[::1]:8321", host="[::1]:8321"), 409)
+
+    def test_a_site_pointing_its_name_here_cannot_read_transcripts(self):
+        self.make_session(transcript="# secret")
+        for host in ("example.com", "example.com:8321", "127.0.0.1.example.com", "", "[bad"):
+            res = self.client.get(
+                "/api/sessions/2026-08-03_1400_budget-sync", headers={"host": host}
+            )
+            self.assertEqual(res.status_code, 403, host)
+            self.assertNotIn("secret", res.text)
+
+    def test_serving_a_network_address_accepts_its_names_but_not_other_sites(self):
+        client = TestClient(create_app("0.0.0.0"), base_url="http://my-pc:8321")
+        self.assertEqual(client.get("/api/status").status_code, 200)
+        res = client.post("/api/record/stop", headers={"origin": "https://example.com"})
+        self.assertEqual(res.status_code, 403)
+        res = client.post("/api/record/stop", headers={"origin": "http://my-pc:8321"})
+        self.assertEqual(res.status_code, 409)
+
+    def test_the_page_cannot_be_framed(self):
+        self.assertIn("frame-ancestors 'none'",
+                      self.client.get("/").headers["content-security-policy"])
+
+
 class TestSettings(ServerTestCase):
     def test_api_key_status_never_exposes_the_key(self):
         import os
@@ -225,6 +267,14 @@ class TestSettings(ServerTestCase):
         os.environ.pop("HF_TOKEN", None)
         res = self.client.put("/api/settings", json={"diarization_enabled": True}).json()
         self.assertTrue(any("HF_TOKEN" in note for note in res["notes"]))
+
+
+class TestConfigMistakes(ServerTestCase):
+    def test_a_mistake_made_while_running_is_explained(self):
+        self.config_path.write_text("audio: [\n", encoding="utf-8")
+        res = self.client.get("/api/sessions")
+        self.assertEqual(res.status_code, 500)
+        self.assertIn("config.yaml has a mistake", res.json()["detail"])
 
 
 class TestProcessing(ServerTestCase):
