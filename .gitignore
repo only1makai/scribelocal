@@ -5,6 +5,10 @@
 .env.*
 !.env.example
 
+# --- per-computer settings ---------------------------------------------------
+# Overrides config.yaml on this machine only: microphone name, folders.
+config.local.yaml
+
 # --- personal data -----------------------------------------------------------
 # Recordings, transcripts and summaries are private and never belong in the
 # repo. notes_dir normally lives outside it, but these guard against a session
