@@ -217,6 +217,7 @@ class TestRecordStop(CleanStopTestCase):
         self.assertEqual(code, 2)
         self.assertIn("device busy", err)
         self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+        self.assertTrue(self.audio.terminated)
 
     def test_works_off_the_main_thread(self):
         # signal.signal() raises ValueError there; recording must not.
