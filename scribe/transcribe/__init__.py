@@ -7,11 +7,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from ..files import write_text_safely
+from ..session import read_meta
 from .diarize import DiarizationError, apply_diarization, diarize_track
 from .engine import NotEnoughMemoryError, ProgressFn, TranscriptionError, transcribe_track
 from .merge import DedupSettings, MergeStats, merge_segments, render_markdown
@@ -113,7 +114,7 @@ def transcribe_session(
 
     merged, stats = merge_segments(tracks, settings)
 
-    meta = _read_meta(session_dir)
+    meta = read_meta(session_dir)
     markdown = render_markdown(
         merged,
         title=meta.get("title") or session_dir.name,
@@ -122,16 +123,6 @@ def transcribe_session(
         stats=stats,
     )
     out_path = session_dir / "transcript.md"
-    out_path.write_text(markdown, encoding="utf-8")
+    write_text_safely(out_path, markdown)
 
     return TranscriptResult(out_path, merged, stats, warnings)
-
-
-def _read_meta(session_dir: Path) -> dict:
-    meta_path = session_dir / "meta.json"
-    if not meta_path.exists():
-        return {}
-    try:
-        return json.loads(meta_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return {}
