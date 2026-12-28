@@ -1,4 +1,9 @@
-"""Config loading: config.yaml merged over defaults, plus .env secrets."""
+"""Config loading: defaults, then config.yaml, then config.local.yaml, plus .env secrets.
+
+config.local.yaml is optional and gitignored. It holds what only makes sense on
+one computer, such as a microphone name, so the tracked config.yaml can keep
+defaults that work anywhere.
+"""
 
 from __future__ import annotations
 
@@ -128,13 +133,19 @@ class Config:
         return Path(self.get("paths.inbox_dir")).expanduser()
 
 
+def _read_yaml(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
 def load_config(path: Path | None = None) -> Config:
+    """Load settings. An explicit `path` is read alone, without config.local.yaml."""
     load_dotenv(PROJECT_ROOT / ".env")
-    config_path = path or PROJECT_ROOT / "config.yaml"
-    user_data: dict[str, Any] = {}
-    if config_path.exists():
-        user_data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    return Config(_deep_merge(DEFAULTS, user_data))
+    data = _deep_merge(DEFAULTS, _read_yaml(path or PROJECT_ROOT / "config.yaml"))
+    if path is None:
+        data = _deep_merge(data, _read_yaml(PROJECT_ROOT / "config.local.yaml"))
+    return Config(data)
 
 
 def _format_scalar(value: Any) -> str:
@@ -160,10 +171,24 @@ def set_config_values(updates: dict[str, Any], path: Path | None = None) -> None
     config.yaml is meant to stay hand-editable, and a full YAML re-dump would
     strip every explanatory comment in it. Keys the file doesn't already contain
     fall back to a merged re-dump.
+
+    A key that config.local.yaml already sets is updated there instead: written
+    to config.yaml it would be overridden, and the change would look saved but
+    never take effect.
     """
-    config_path = path or PROJECT_ROOT / "config.yaml"
     if not updates:
         return
+    if path is None:
+        local_path = PROJECT_ROOT / "config.local.yaml"
+        local = Config(_read_yaml(local_path))
+        missing = object()
+        overridden = {k: v for k, v in updates.items() if local.get(k, missing) is not missing}
+        if overridden:
+            set_config_values(overridden, local_path)
+            updates = {k: v for k, v in updates.items() if k not in overridden}
+            if not updates:
+                return
+    config_path = path or PROJECT_ROOT / "config.yaml"
 
     if config_path.exists():
         lines = config_path.read_text(encoding="utf-8").splitlines()

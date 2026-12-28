@@ -11,11 +11,12 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scribe.session import list_sessions  # noqa: E402
+from scribe.session import create_session_dir, list_sessions  # noqa: E402
 
 
 class TestModeBackCompat(unittest.TestCase):
@@ -75,6 +76,30 @@ class TestModeBackCompat(unittest.TestCase):
         self.assertTrue(s["transcribed"])
         self.assertFalse(s["summarized"])
         self.assertEqual(s["title"], "Standup")
+
+
+class TestCreateSessionDir(unittest.TestCase):
+    WHEN = datetime(2026, 1, 5, 9, 30)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.notes = Path(tmp.name) / "not" / "created" / "yet"
+
+    def test_same_minute_and_title_never_share_a_folder(self):
+        made = [create_session_dir(self.notes, "Meeting", self.WHEN) for _ in range(3)]
+        self.assertEqual(
+            [d.name for d in made],
+            ["2026-01-05_0930_meeting", "2026-01-05_0930_meeting-2", "2026-01-05_0930_meeting-3"],
+        )
+        self.assertTrue(all(d.is_dir() for d in made))
+
+    def test_the_first_folder_keeps_its_plain_name_and_contents(self):
+        first = create_session_dir(self.notes, "Meeting", self.WHEN)
+        (first / "audio_mic.wav").write_bytes(b"RIFF")
+        second = create_session_dir(self.notes, "Meeting", self.WHEN)
+        self.assertEqual(list(second.iterdir()), [])
+        self.assertEqual((first / "audio_mic.wav").read_bytes(), b"RIFF")
 
 
 if __name__ == "__main__":
