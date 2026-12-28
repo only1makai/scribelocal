@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scribe import config as config_module  # noqa: E402
-from scribe.config import load_config, set_config_values  # noqa: E402
+from scribe.config import ConfigError, load_config, set_config_values  # noqa: E402
 
 SHIPPED_CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
 
@@ -84,6 +84,51 @@ class TestLocalConfig(unittest.TestCase):
             self.local.read_text(encoding="utf-8"), 'audio:\n  mic_device: "Brio"\n'
         )
         self.assertIn("model: tiny  # note", self.shared.read_text(encoding="utf-8"))
+
+    # ---------------------------------------------------------- mistakes
+
+    def _mistake(self, text):
+        self.local.write_text(text, encoding="utf-8")
+        with self.assertRaises(ConfigError) as caught:
+            load_config()
+        return str(caught.exception)
+
+    def test_a_mistake_names_the_file_and_the_line(self):
+        message = self._mistake("audio:\n  mic_device: [Brio\nwhisper:\n")
+        self.assertIn("config.local.yaml has a mistake on line", message)
+
+    def test_a_windows_path_in_double_quotes_gets_a_hint(self):
+        # \\U is an invalid escape, so YAML complains.
+        message = self._mistake('paths:\n  notes_dir: "C:\\Users\\me\\notes"\n')
+        self.assertIn("on line 2", message)
+        self.assertIn("single quotes", message)
+        # \\n is a valid one, so YAML doesn't, and the folder name has a line break.
+        message = self._mistake('paths:\n  notes_dir: "D:\\notes"\n')
+        self.assertIn("paths.notes_dir", message)
+        self.assertIn("single quotes", message)
+
+    def test_single_quoted_windows_path_works(self):
+        self.local.write_text("paths:\n  notes_dir: 'D:\\notes'\n", encoding="utf-8")
+        self.assertEqual(load_config().get("paths.notes_dir"), "D:\\notes")
+
+    def test_text_that_is_not_settings(self):
+        self.assertIn("sections such as", self._mistake("Brio\n"))
+
+    def test_an_empty_section_keeps_the_defaults(self):
+        self.local.write_text("summarize:\n  # model: something\n", encoding="utf-8")
+        self.assertEqual(load_config().get("summarize.model"), "claude-sonnet-4-6")
+
+    def test_the_command_line_explains_instead_of_crashing(self):
+        import contextlib
+        import io
+
+        from scribe.cli import main
+
+        self.local.write_text("audio: [\n", encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(main(["list"]), 2)
+        self.assertIn("config.local.yaml has a mistake", err.getvalue())
 
 
 if __name__ == "__main__":
