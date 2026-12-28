@@ -33,6 +33,8 @@ def _track_meter(track) -> str:
     Same width on purpose: the line is redrawn with a carriage return, and one
     that wraps past the terminal edge would scroll instead of updating.
     """
+    if track.save_error is not None:
+        return f"{track.label} [{' NOT SAVING '.center(24, '!')}]"
     if not track.silence.is_silent():
         return f"{track.label} [{_meter(track.level())}]"
     mins, secs = divmod(int(track.silence.silent_for()), 60)
@@ -53,6 +55,39 @@ def _announce_silence(tracks) -> None:
             print(f"\n  Sound is back on the {track.label} track.", file=sys.stderr, flush=True)
 
 
+def _announce_save_failures(tracks, announced: set[str]) -> None:
+    """Print a line the first time each track stops reaching the disk."""
+    from .audio.saving import save_failure_warnings
+
+    for track in tracks:
+        if track.save_error is not None and track.label not in announced:
+            announced.add(track.label)
+            print(f"\n  ERROR: {save_failure_warnings([track])[0]}", file=sys.stderr, flush=True)
+
+
+def _new_session_dir(cfg, title: str):
+    """A fresh session folder, or None after saying why there can't be one."""
+    try:
+        return create_session_dir(cfg.notes_dir, title)
+    except OSError as exc:
+        print(
+            f"ERROR: nothing is being recorded: can't create a folder in {cfg.notes_dir} ({exc}).\n"
+            f"Check paths.notes_dir in config.yaml.",
+            file=sys.stderr,
+        )
+        return None
+
+
+def _save_details(session_dir, **fields) -> bool:
+    """write_meta(), but a disk that just filled up can't hide that the audio is there."""
+    try:
+        write_meta(session_dir, **fields)
+    except OSError as exc:
+        print(f"ERROR: couldn't save the session's title and times: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
 def cmd_devices(_args) -> int:
     from .audio.devices import list_devices
 
@@ -66,14 +101,24 @@ def cmd_devices(_args) -> int:
 def _remove_if_empty(session_dir) -> None:
     """Drop a session folder this command just created, if nothing was written to it.
 
-    Only an empty folder is ever removed: create_session_dir() reuses an
-    existing folder with the same minute and title, which may hold a recording.
+    Only an empty folder is ever removed, so a recording can't be.
     """
     try:
         if not any(session_dir.iterdir()):
             session_dir.rmdir()
     except OSError:
         pass
+
+
+def _start_recorder(recorder, session_dir) -> bool:
+    """Start recording, or say why it couldn't and leave no trace of the attempt."""
+    try:
+        recorder.start()
+    except OSError as exc:
+        print(f"ERROR: nothing is being recorded: {exc}", file=sys.stderr)
+        _remove_if_empty(session_dir)
+        return False
+    return True
 
 
 def cmd_record(args) -> int:
@@ -83,7 +128,9 @@ def cmd_record(args) -> int:
 
     cfg = load_config()
     title = args.title or "meeting"
-    session_dir = create_session_dir(cfg.notes_dir, title)
+    session_dir = _new_session_dir(cfg, title)
+    if session_dir is None:
+        return 2
     try:
         recorder = DualRecorder(
             session_dir,
@@ -102,26 +149,31 @@ def cmd_record(args) -> int:
     print(f"Session: {session_dir}")
     for track in recorder.tracks:
         print(f"  [{track.label}] {track.device.name} @ {track.device.sample_rate} Hz")
-    print("Recording... Ctrl+C to stop.")
-
     with StopOnCtrlC() as ctrl_c:
-        recorder.start()
+        if not _start_recorder(recorder, session_dir):
+            return 2
+        print("Recording... Ctrl+C to stop.")
         started_iso = datetime.now(timezone.utc).isoformat()
-        while not ctrl_c.requested:
+        announced: set[str] = set()
+        while recorder.saving and not ctrl_c.requested:
             time.sleep(0.2)
             elapsed = recorder.elapsed()
             meters = "  ".join(_track_meter(t) for t in recorder.tracks)
             mins, secs = divmod(int(elapsed), 60)
             _announce_silence(recorder.tracks)
+            _announce_save_failures(recorder.tracks, announced)
             print(f"\r  {mins:02d}:{secs:02d}  {meters}", end="", flush=True)
             if args.duration and elapsed >= args.duration:
                 break
         ctrl_c.saving = True
+        if not recorder.saving:
+            print("\nStopped: nothing more can be saved.", file=sys.stderr)
         print("\nStopping and saving, don't press Ctrl+C again...")
         silent = silent_recording_warnings(recorder.tracks)
         stats = recorder.stop()
+        _announce_save_failures(recorder.tracks, announced)
 
-        write_meta(
+        details_saved = _save_details(
             session_dir,
             title=title,
             started_at=started_iso,
@@ -136,7 +188,7 @@ def cmd_record(args) -> int:
     for message in silent:
         print(f"WARNING: {message}", file=sys.stderr)
     print(f"Done. Process it with:  scribe process {session_dir.name}")
-    return 0
+    return 1 if announced or not details_saved else 0
 
 
 def cmd_live(args) -> int:
@@ -160,7 +212,9 @@ def cmd_live(args) -> int:
 
     cfg = load_config()
     title = args.title or "meeting"
-    session_dir = create_session_dir(cfg.notes_dir, title)
+    session_dir = _new_session_dir(cfg, title)
+    if session_dir is None:
+        return 2
     try:
         recorder = DualRecorder(
             session_dir,
@@ -316,29 +370,35 @@ def cmd_live(args) -> int:
             pass
         return 1
 
-    print("Recording + live transcript... Ctrl+C to stop.")
-    if engine is not None:
-        engine.start()
     with StopOnCtrlC() as ctrl_c:
-        recorder.start()
+        if not _start_recorder(recorder, session_dir):
+            return 2
+        print("Recording + live transcript... Ctrl+C to stop.")
+        if engine is not None:
+            engine.start()
         started_iso = datetime.now(timezone.utc).isoformat()
-        while not ctrl_c.requested:
+        announced: set[str] = set()
+        while recorder.saving and not ctrl_c.requested:
             time.sleep(0.2)
             elapsed = recorder.elapsed()
             meters = "  ".join(_track_meter(t) for t in recorder.tracks)
             mins, secs = divmod(int(elapsed), 60)
             with print_lock:
                 _announce_silence(recorder.tracks)
+                _announce_save_failures(recorder.tracks, announced)
                 print(f"\r  {mins:02d}:{secs:02d}  {meters}", end="", flush=True)
             if args.duration and elapsed >= args.duration:
                 break
         ctrl_c.saving = True
+        if not recorder.saving:
+            print("\nStopped: nothing more can be saved.", file=sys.stderr)
         print("\nStopping and saving, don't press Ctrl+C again...")
         silent = silent_recording_warnings(recorder.tracks)
         stats = recorder.stop()  # joins the writer threads - every tap has now seen every buffer
+        _announce_save_failures(recorder.tracks, announced)
         # Written before the live transcript and suggestions wind down, which can
         # take a while: closing the window in the meantime must not lose this.
-        write_meta(
+        details_saved = _save_details(
             session_dir,
             title=title,
             started_at=started_iso,
@@ -353,7 +413,7 @@ def cmd_live(args) -> int:
         print("Recording saved. Finishing the live transcript...")
         live_stats = live.stop()
         suggest_stats = engine.stop() if engine is not None else None
-        write_meta(session_dir, live_stats=live_stats, suggestions=suggest_stats)
+        _save_details(session_dir, live_stats=live_stats, suggestions=suggest_stats)
 
     for label, t in stats.items():
         print(f"  [{label}] {t['seconds']}s -> {t['path']}")
@@ -373,7 +433,7 @@ def cmd_live(args) -> int:
     for message in silent:
         print(f"WARNING: {message}", file=sys.stderr)
     print(f"Done. Process it with:  scribe process {session_dir.name}")
-    return 0
+    return 1 if announced or not details_saved else 0
 
 
 def cmd_process(args) -> int:

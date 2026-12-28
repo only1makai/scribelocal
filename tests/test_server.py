@@ -393,6 +393,7 @@ class FakeTrack:
         self.label = label
         self.device = FakeDevice(device_name)
         self.silence = SilenceMonitor()
+        self.save_error = None
         self._level = 0.42
 
     def level(self):
@@ -411,6 +412,7 @@ class FakeRecorder:
         self.silence = silence
         self.tracks = [FakeTrack("mic", "Fake Mic"), FakeTrack("system", "Fake Loopback")]
         self.started = False
+        self.saving = True
         FakeRecorder.instances.append(self)
 
     def start(self):

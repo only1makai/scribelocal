@@ -227,7 +227,7 @@ class InboxWatcher:
             return None  # gone between scan and import
 
         title = title_from_filename(path)
-        session_dir = create_session_dir(cfg.notes_dir, title, when, unique=True)
+        session_dir = create_session_dir(cfg.notes_dir, title, when)
         destination = session_dir / f"audio_phone{path.suffix.lower()}"
 
         try:

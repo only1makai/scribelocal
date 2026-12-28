@@ -214,6 +214,14 @@ class TestIndexBackwardCompatibility(unittest.TestCase):
         self.assertEqual(devices.get_default_mic(p, None).index, 2)
         self.assertEqual(devices.get_default_loopback(p, None).index, 4)
 
+    def test_no_default_mic_is_a_readable_error(self):
+        # The shipped config leaves mic_device null, so this is what a computer
+        # with no microphone hits on its first run.
+        with self.assertRaises(DeviceSelectionError) as ctx:
+            devices.get_default_mic(FakePyAudio(default_input=99))
+        self.assertIn("no default microphone", str(ctx.exception))
+        self.assertIn("[0] Microphone (Brio 101)", str(ctx.exception))
+
     def test_no_default_loopback_still_returns_none(self):
         self.assertIsNone(devices.get_default_loopback(FakePyAudio(default_loopback=None)))
 

@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from ..config import WHISPER_MODELS, load_config, set_config_values
 from ..inbox import InboxSettings, InboxWatcher
-from ..session import list_sessions
+from ..session import list_sessions, read_meta
 from ..summarize import TEMPLATES
 from .jobs import JobError, job_manager
 from .recording import RecordingError, recorder_state
@@ -220,15 +220,7 @@ def create_app(host: str = "127.0.0.1") -> FastAPI:
     @app.get("/api/sessions/{name}")
     def get_session(name: str) -> dict[str, Any]:
         session_dir = session_dir_for(name)
-        meta_path = session_dir / "meta.json"
-        meta: dict[str, Any] = {}
-        if meta_path.exists():
-            import json
-
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                meta = {}
+        meta = read_meta(session_dir)
 
         audio = [
             {"name": p.name, "bytes": p.stat().st_size}

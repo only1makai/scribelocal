@@ -58,6 +58,7 @@ class FakeTrack:
         self.label = label
         self.device = FakeDevice(device_name)
         self.silence = SilenceMonitor()
+        self.save_error = None
 
     def level(self):
         return 0.1
@@ -82,6 +83,7 @@ class FakeRecorder:
         self.silence = silence
         self.tracks = [FakeTrack("mic", "Fake Mic"), FakeTrack("system", "Fake Loopback")]
         self.started = False
+        self.saving = True
         FakeRecorder.instances.append(self)
 
     def start(self):
@@ -311,8 +313,8 @@ class TestDeviceSelectionErrors(CliTestCase):
         self.assertEqual(list(self.notes.iterdir()), [], "an empty session dir was left behind")
 
     def test_existing_session_folder_with_files_is_never_removed(self):
-        # create_session_dir() reuses a same-minute, same-title folder. If that
-        # folder already holds a recording, a device error must leave it alone.
+        # A device error cleans up the folder it just made. It must not touch an
+        # earlier recording with the same minute and title.
         from scribe.cli import cmd_record
         from scribe.session import create_session_dir
 
