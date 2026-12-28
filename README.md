@@ -1,55 +1,80 @@
 # ScribeLocal
- 
-A local-first meeting and call recorder for Windows. It records and transcribes on your own machine, then sends the text to Claude for a summary — your audio never leaves your laptop.
- 
-## Why I built this
- 
-I take real client calls as a sales rep for Fresh Prints. I wanted notes that captured objections, budget signals, and next steps without depending on a SaaS tool that ships my client conversations to a third-party server. So I built one myself: mic + system audio capture, transcription that runs entirely locally, and a summarizer that only ever sees text — never the recording.
- 
-The sales-call use case is what got this built, and it's the flagship template here, but the underlying engine is general-purpose. It also handles lecture notes, work shifts, club meetings, and general meetings.
- 
+
+[![Windows tests](https://github.com/only1makai/scribelocal/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/only1makai/scribelocal/actions/workflows/tests.yml)
+
+ScribeLocal records a call or meeting on a Windows computer, writes the transcript on that computer, and uses Claude to turn the text into structured notes. The audio is never uploaded.
+
+**Why I built it:** I take real client calls as a sales rep for Fresh Prints. I wanted notes that captured objections, budget signals and next steps, without sending recordings of my clients to another company's server.
+
+It's a working tool that you install and run yourself. There's no hosted version and no demo video yet.
+
+![The recording page, warning that one side of the call has been silent for 32 seconds](docs/screenshots/recording.png)
+
+*The recording page, run with simulated audio devices. It's warning that nothing is coming through from the other side of the call.*
+
+## What it does
+
+- **Records both sides of a call**, your microphone and the computer's sound, as two separate tracks.
+- **Transcribes on your computer** with [faster-whisper](https://github.com/SYSTRAN/faster-whisper), then merges the two tracks into one transcript and drops lines that both of them picked up.
+- **Writes the notes with Claude:** a short summary, decisions, action items with owners, open questions, and moments worth replaying.
+- **Changes focus with the conversation.** The sales call template looks for needs, objections, budget and timeline signals, and commitments. There are also templates for lectures, work shifts, club meetings and general use.
+- **Helps during a call, if you want it to.** Live mode shows a rolling transcript and short suggestions in the terminal, and can use your own notes, such as a price sheet.
+
 ## How it works
- 
-1. **Record** — captures both microphone and system audio simultaneously (so it captures both sides of a call, not just your mic).
-2. **Transcribe, locally** — runs on [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on your machine. The audio is never uploaded.
-3. **Summarize** — the transcript text is sent to Claude, which returns a summary structured according to whichever template you pick.
-4. **Live "copilot" mode** (optional) — shows a rolling transcript and short suggestions in the terminal while the call is still happening. To do that it sends recent transcript text to Claude during the call (see [Privacy](#privacy)).
 
 ```
-your mic + system audio → local transcription (faster-whisper) → [only text crosses this line] → Claude → structured summary
+microphone + computer sound
+        ↓
+transcription on your computer (faster-whisper)
+        ↓
+one merged transcript
+        ↓   only text leaves the computer
+Claude → structured notes
 ```
- 
-## Templates
- 
-| Template | Use case |
-|---|---|
-| **sales-call** (flagship) | Objections raised, budget/timeline signals, commitments made, next steps with an owner |
-| class-lecture | Structured lecture notes |
-| work-shift | Shift handoff notes |
-| club-meeting | Meeting minutes format |
-| general | Anything else |
- 
-The sales-call template is the most developed of the five, by design — it's built around what a merch/apparel sales rep actually needs to capture on a real call, not a generic "meeting notes" format.
- 
-## Demo
- 
-There is no demo video yet. [`demo/`](demo) has the fictional sales call it will use, and a script that turns it into audio with the built-in Windows voices.
- 
-## Performance
- 
-An automated test suite validates the merge logic against a scripted 24-turn call: all 24 turns reconcile correctly, with 8 synthetic cross-track duplicates and 2 silence artifacts correctly dropped. Run against real faster-whisper transcription output on a synthesized call, the same logic correctly resolved 46 cross-track duplicates down to the same 24 turns. On a live captured recording, a 42.92-second session transcribes in 56.86s (1.32x realtime) and summarizes for ~$0.0045 per call.
- 
-The timing and cost come from one 42.92-second recording on the author's own computer. 1.32x realtime means transcription took longer than the recording itself, and a longer call uses more tokens and costs more. Speed on another computer will differ.
 
-| Metric | Value |
+| Part | Built with |
 |---|---|
-| Merge correctness (test suite) | 24/24 turns reconciled, 8 duplicates + 2 silence artifacts correctly dropped |
-| Merge robustness (real transcription, synthetic call) | 46 cross-track duplicates correctly resolved to 24 turns |
-| Real-world transcription time | 56.86s for a 42.92s recording (1.32x realtime), CPU, int8_float32 |
-| Real-world summarization cost | ~$0.0045/call (695 input / 164 output tokens, Claude Sonnet 4.6) |
- 
-Transcription runs on your computer. The first run downloads the speech model, so it needs an internet connection.
- 
+| Recording | Python and WASAPI, the Windows audio system |
+| Transcription | faster-whisper, running on the CPU |
+| Notes and live suggestions | Claude API |
+| Local web page | FastAPI |
+| Tests | Python's `unittest`, run on Windows for every pull request |
+
+## Decisions that shaped it
+
+**Text can leave the computer, audio can't.** Transcribing on my own computer is slow, as the results below show, but it means a client's voice never goes to anyone else. [Privacy](#privacy) lists exactly what is sent and when.
+
+**Two tracks instead of one.** Keeping the microphone and the computer's sound apart shows who was talking without having to guess from voices. The cost is that speakers can bleed into the microphone, so the same sentence can appear twice. The merge step compares timing and wording to remove those repeats.
+
+**It never switches microphones quietly.** If the microphone you named isn't there, recording doesn't start, and it lists the ones it found. Recording from the wrong device is worse than not starting, because you only find out after the call.
+
+**Problems show up during the call, not after.** Two class recordings came out with one side silent the whole way through. Now it warns you after 30 seconds without sound.
+
+## What works and what's in progress
+
+| | Status |
+|---|---|
+| Recording, transcripts, notes, live mode, local web page | Working |
+| Picking the microphone and computer sound by name before each recording | In progress |
+| Smaller audio files | Built, waiting on a real recording test |
+| Demo video | Not recorded yet. [`demo/`](demo) has the made-up sales call it will use |
+| Accuracy and speed on an hour-long call | Not measured yet |
+
+The full list is in [ROADMAP.md](ROADMAP.md).
+
+## Results so far
+
+Each number comes from a different kind of test, so they aren't combined.
+
+| Test | Result |
+|---|---|
+| Merging, on a scripted 24-turn call in the test suite | 24 of 24 turns correct, with 8 planted repeats and 2 false lines from silence removed |
+| Merging, on real transcription of a computer-spoken version of that call | 46 repeats removed, leaving the same 24 turns |
+| Speed, on one real 42.92-second recording | 56.86 seconds to transcribe on a CPU (1.32x realtime) |
+| Cost, on that same recording | About $0.0045 for the notes (695 input and 164 output tokens, Claude Sonnet 4.6) |
+
+The speed and cost come from my own computer. Transcribing took longer than the recording itself, and a longer call costs more.
+
 ## Install
  
 You need Windows (recording uses WASAPI, the Windows audio system) and Python 3.11 or newer. In Command Prompt:
@@ -122,8 +147,7 @@ scribe process my-call
 - `scribe live` also sends transcript text during the call: about the last 45 seconds, as often as every 8 seconds while people are talking, plus any files you attach with `--context`. `scribe live --no-suggest` turns this off.
 - While `scribe serve` or `scribe watch` is running, audio you drop in the inbox folder is transcribed and its transcript is sent for a summary automatically. Set `inbox.summarize: false` to stop the summary step.
 - No real client data, audio, or names appear anywhere in this repo or its demo materials.
- 
-## What's next
- 
-- Additional refinement of the four non-flagship templates
-- Recording reliability and long sessions, in the order listed in [ROADMAP.md](ROADMAP.md)
+
+---
+
+Built by Makai La Madrid, a Technology & Information Management student at UC Santa Cruz, with AI coding tools.
