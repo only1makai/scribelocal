@@ -18,12 +18,39 @@ import time
 from datetime import datetime, timezone
 
 from .config import load_config
+from .interrupt import StopOnCtrlC
 from .session import create_session_dir, list_sessions, resolve_session, write_meta
 
 
 def _meter(level: float, width: int = 24) -> str:
     filled = int(level * width)
     return "#" * filled + "-" * (width - filled)
+
+
+def _track_meter(track) -> str:
+    """One track's meter, replaced by a same-width notice while it is silent.
+
+    Same width on purpose: the line is redrawn with a carriage return, and one
+    that wraps past the terminal edge would scroll instead of updating.
+    """
+    if not track.silence.is_silent():
+        return f"{track.label} [{_meter(track.level())}]"
+    mins, secs = divmod(int(track.silence.silent_for()), 60)
+    notice = f" NO SOUND {mins:02d}:{secs:02d} "
+    return f"{track.label} [{notice.center(24, '!')}]"
+
+
+def _announce_silence(tracks) -> None:
+    """Print a line when a track goes silent, or comes back after a warning."""
+    from .audio.silence import silence_warning
+
+    for track in tracks:
+        event = track.silence.poll()
+        if event == "silent":
+            message = silence_warning(track.label, track.device.name)
+            print(f"\n  WARNING: {message}", file=sys.stderr, flush=True)
+        elif event == "back":
+            print(f"\n  Sound is back on the {track.label} track.", file=sys.stderr, flush=True)
 
 
 def cmd_devices(_args) -> int:
@@ -52,6 +79,7 @@ def _remove_if_empty(session_dir) -> None:
 def cmd_record(args) -> int:
     from .audio.devices import DeviceSelectionError
     from .audio.recorder import DualRecorder
+    from .audio.silence import SilenceSettings, silent_recording_warnings
 
     cfg = load_config()
     title = args.title or "meeting"
@@ -62,6 +90,7 @@ def cmd_record(args) -> int:
             mic_device=cfg.get("audio.mic_device"),
             loopback_device=cfg.get("audio.loopback_device"),
             chunk_frames=cfg.get("audio.chunk_frames", 4096),
+            silence=SilenceSettings.from_config(cfg),
         )
     except DeviceSelectionError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -75,36 +104,37 @@ def cmd_record(args) -> int:
         print(f"  [{track.label}] {track.device.name} @ {track.device.sample_rate} Hz")
     print("Recording... Ctrl+C to stop.")
 
-    recorder.start()
-    started_iso = datetime.now(timezone.utc).isoformat()
-    try:
-        while True:
+    with StopOnCtrlC() as ctrl_c:
+        recorder.start()
+        started_iso = datetime.now(timezone.utc).isoformat()
+        while not ctrl_c.requested:
             time.sleep(0.2)
             elapsed = recorder.elapsed()
-            meters = "  ".join(
-                f"{t.label} [{_meter(t.level())}]" for t in recorder.tracks
-            )
+            meters = "  ".join(_track_meter(t) for t in recorder.tracks)
             mins, secs = divmod(int(elapsed), 60)
+            _announce_silence(recorder.tracks)
             print(f"\r  {mins:02d}:{secs:02d}  {meters}", end="", flush=True)
             if args.duration and elapsed >= args.duration:
                 break
-    except KeyboardInterrupt:
-        pass
-    print("\nStopping...")
-    stats = recorder.stop()
+        ctrl_c.saving = True
+        print("\nStopping and saving, don't press Ctrl+C again...")
+        silent = silent_recording_warnings(recorder.tracks)
+        stats = recorder.stop()
 
-    write_meta(
-        session_dir,
-        title=title,
-        started_at=started_iso,
-        duration_seconds=max(t["seconds"] for t in stats.values()),
-        template=args.template or cfg.get("summarize.template"),
-        tracks=stats,
-        status="recorded",
-        mode="record",
-    )
+        write_meta(
+            session_dir,
+            title=title,
+            started_at=started_iso,
+            duration_seconds=max(t["seconds"] for t in stats.values()),
+            template=args.template or cfg.get("summarize.template"),
+            tracks=stats,
+            status="recorded",
+            mode="record",
+        )
     for label, t in stats.items():
         print(f"  [{label}] {t['seconds']}s -> {t['path']}")
+    for message in silent:
+        print(f"WARNING: {message}", file=sys.stderr)
     print(f"Done. Process it with:  scribe process {session_dir.name}")
     return 0
 
@@ -122,6 +152,7 @@ def cmd_live(args) -> int:
     """
     from .audio.devices import DeviceSelectionError
     from .audio.recorder import DualRecorder
+    from .audio.silence import SilenceSettings, silent_recording_warnings
     from .live.context import build_context
     from .live.copilot import CopilotSettings, Suggestion, SuggestionEngine, make_distiller
     from .live.stream import LiveChunk, LiveSettings, LiveTranscriber
@@ -136,6 +167,7 @@ def cmd_live(args) -> int:
             mic_device=cfg.get("audio.mic_device"),
             loopback_device=cfg.get("audio.loopback_device"),
             chunk_frames=cfg.get("audio.chunk_frames", 4096),
+            silence=SilenceSettings.from_config(cfg),
         )
     except DeviceSelectionError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -287,41 +319,42 @@ def cmd_live(args) -> int:
     print("Recording + live transcript... Ctrl+C to stop.")
     if engine is not None:
         engine.start()
-    recorder.start()
-    started_iso = datetime.now(timezone.utc).isoformat()
-    try:
-        while True:
+    with StopOnCtrlC() as ctrl_c:
+        recorder.start()
+        started_iso = datetime.now(timezone.utc).isoformat()
+        while not ctrl_c.requested:
             time.sleep(0.2)
             elapsed = recorder.elapsed()
-            meters = "  ".join(
-                f"{t.label} [{_meter(t.level())}]" for t in recorder.tracks
-            )
+            meters = "  ".join(_track_meter(t) for t in recorder.tracks)
             mins, secs = divmod(int(elapsed), 60)
             with print_lock:
+                _announce_silence(recorder.tracks)
                 print(f"\r  {mins:02d}:{secs:02d}  {meters}", end="", flush=True)
             if args.duration and elapsed >= args.duration:
                 break
-    except KeyboardInterrupt:
-        pass
-    print("\nStopping...")
-    stats = recorder.stop()  # joins the writer threads - every tap has now seen every buffer
-    live_stats = live.stop()
-    suggest_stats = engine.stop() if engine is not None else None
+        ctrl_c.saving = True
+        print("\nStopping and saving, don't press Ctrl+C again...")
+        silent = silent_recording_warnings(recorder.tracks)
+        stats = recorder.stop()  # joins the writer threads - every tap has now seen every buffer
+        # Written before the live transcript and suggestions wind down, which can
+        # take a while: closing the window in the meantime must not lose this.
+        write_meta(
+            session_dir,
+            title=title,
+            started_at=started_iso,
+            duration_seconds=max(t["seconds"] for t in stats.values()),
+            template=args.template or cfg.get("summarize.template"),
+            tracks=stats,
+            status="recorded",
+            mode="live",
+            live_model=live_settings.model,
+            context_docs=context.as_meta() if context else None,
+        )
+        print("Recording saved. Finishing the live transcript...")
+        live_stats = live.stop()
+        suggest_stats = engine.stop() if engine is not None else None
+        write_meta(session_dir, live_stats=live_stats, suggestions=suggest_stats)
 
-    write_meta(
-        session_dir,
-        title=title,
-        started_at=started_iso,
-        duration_seconds=max(t["seconds"] for t in stats.values()),
-        template=args.template or cfg.get("summarize.template"),
-        tracks=stats,
-        status="recorded",
-        mode="live",
-        live_model=live_settings.model,
-        live_stats=live_stats,
-        context_docs=context.as_meta() if context else None,
-        suggestions=suggest_stats,
-    )
     for label, t in stats.items():
         print(f"  [{label}] {t['seconds']}s -> {t['path']}")
     for label, s in live_stats.items():
@@ -337,6 +370,8 @@ def cmd_live(args) -> int:
         if median is not None:
             print(f"  median time to first word: {median / 1000:.2f}s")
         print(f"  suggestions log: {session_dir / 'suggestions.jsonl'}")
+    for message in silent:
+        print(f"WARNING: {message}", file=sys.stderr)
     print(f"Done. Process it with:  scribe process {session_dir.name}")
     return 0
 
@@ -443,7 +478,24 @@ def cmd_serve(args) -> int:
         serve(host=host, port=port)
     except KeyboardInterrupt:
         pass
+    with StopOnCtrlC() as ctrl_c:
+        ctrl_c.saving = True
+        _save_browser_recording()
     return 0
+
+
+def _save_browser_recording() -> None:
+    """Finish a recording started in the web UI that was still running at exit."""
+    from .server.recording import RecordingError, recorder_state
+
+    if not recorder_state.is_recording:
+        return
+    print("\nA recording is still running. Saving it, don't press Ctrl+C again...")
+    try:
+        saved = recorder_state.stop()
+    except RecordingError:
+        return  # the browser's own Stop finished first
+    print(f"Saved. Process it with:  scribe process {saved['session']}")
 
 
 def cmd_list(_args) -> int:

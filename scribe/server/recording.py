@@ -13,6 +13,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..audio.silence import SilenceSettings, silence_warning, silent_recording_warnings
 from ..session import create_session_dir, write_meta
 
 
@@ -51,6 +52,7 @@ class RecordingManager:
                     mic_device=cfg.get("audio.mic_device"),
                     loopback_device=cfg.get("audio.loopback_device"),
                     chunk_frames=cfg.get("audio.chunk_frames", 4096),
+                    silence=SilenceSettings.from_config(cfg),
                 )
                 recorder.start()
             except Exception as exc:  # device busy, no input device, ...
@@ -79,6 +81,7 @@ class RecordingManager:
             recorder = self._recorder
             session_dir = self._session_dir
             assert session_dir is not None
+            silent = silent_recording_warnings(recorder.tracks)
             try:
                 stats = recorder.stop()
             finally:
@@ -103,6 +106,7 @@ class RecordingManager:
                 "duration_seconds": duration,
                 "tracks": stats,
                 "template": self._template,
+                "warnings": silent,
             }
             self._session_dir = None
             self._title = None
@@ -130,6 +134,12 @@ class RecordingManager:
                     "device": track.device.name,
                     "sample_rate": track.device.sample_rate,
                     "level": round(track.level(), 4),
+                    "silent_seconds": round(track.silence.silent_for(), 1),
+                    "silence_warning": (
+                        silence_warning(track.label, track.device.name)
+                        if track.silence.is_silent()
+                        else None
+                    ),
                 }
                 for track in self._recorder.tracks
             ],

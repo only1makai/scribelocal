@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scribe import config as config_module  # noqa: E402
+from scribe.audio.silence import SilenceMonitor  # noqa: E402
 
 CONFIG_YAML = """\
 paths:
@@ -56,6 +57,7 @@ class FakeTrack:
     def __init__(self, label, device_name):
         self.label = label
         self.device = FakeDevice(device_name)
+        self.silence = SilenceMonitor()
 
     def level(self):
         return 0.1
@@ -73,9 +75,11 @@ class FakeRecorder:
 
     instances: list = []
 
-    def __init__(self, session_dir, mic_device=None, loopback_device=None, chunk_frames=4096):
+    def __init__(self, session_dir, mic_device=None, loopback_device=None, chunk_frames=4096,
+                 silence=None):
         self.session_dir = Path(session_dir)
         self.warning = None
+        self.silence = silence
         self.tracks = [FakeTrack("mic", "Fake Mic"), FakeTrack("system", "Fake Loopback")]
         self.started = False
         FakeRecorder.instances.append(self)
@@ -320,6 +324,63 @@ class TestDeviceSelectionErrors(CliTestCase):
         )
         self.assertEqual(rc, 2)
         self.assertTrue((existing / "audio_mic.wav").exists())
+
+
+class TestSilentTrackWarning(CliTestCase):
+    """`scribe record` with a mic that works and a system track that doesn't."""
+
+    def _record(self, silent_for):
+        import contextlib
+        import io
+        import time
+
+        import scribe.audio.recorder as recorder_module
+        from scribe.cli import cmd_record
+
+        class DeadSystemRecorder(FakeRecorder):
+            def start(self):
+                super().start()
+                now = time.monotonic()
+                for track in self.tracks:
+                    track.silence = SilenceMonitor(self.silence)
+                    track.silence.start(now - silent_for)
+                self.tracks[0].silence.hear(0.5, now)
+
+        recorder_module.DualRecorder = DeadSystemRecorder
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cmd_record(argparse.Namespace(title="Lecture", duration=0.05, template=None))
+        self.assertEqual(rc, 0)
+        return out.getvalue(), err.getvalue()
+
+    def test_warns_with_the_track_and_device_and_repeats_it_at_the_end(self):
+        out, err = self._record(silent_for=45)
+        self.assertIn('WARNING: No sound on the system track ("Fake Loopback")', err)
+        self.assertIn("picked up no sound at all in this recording", err)
+        self.assertNotIn("mic track", err)
+        self.assertIn("NO SOUND 00:45", out)
+
+    def test_silent_meter_is_as_wide_as_a_normal_one(self):
+        from scribe.cli import _track_meter
+
+        track = FakeTrack("system", "Fake Loopback")
+        normal = len(_track_meter(track))
+        track.silence.start(0.0)
+        track.silence.silent_for = lambda now=None: 6245.0  # 104 minutes
+        self.assertIn("NO SOUND 104:05", _track_meter(track))
+        self.assertEqual(len(_track_meter(track)), normal)
+
+    def test_zero_in_config_turns_it_off(self):
+        config = self.root / "config.yaml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace(
+                "  chunk_frames: 4096\n", "  chunk_frames: 4096\n  silence_warn_seconds: 0\n"
+            ),
+            encoding="utf-8",
+        )
+        out, err = self._record(silent_for=45)
+        self.assertEqual(err, "")
+        self.assertNotIn("NO SOUND", out)
 
 
 if __name__ == "__main__":
