@@ -202,7 +202,7 @@
 
 <main>
   <!-- Outside the views so it shows whichever one is open. -->
-  <div id="silenceWarn" role="alert"></div>
+  <div id="alerts" role="alert"></div>
   <!-- ============================================================ RECORD -->
   <section class="view active" id="view-record">
     <div id="recWarn"></div>
@@ -506,23 +506,31 @@ function updateMeters(tracks) {
     if (fill) fill.style.width = Math.min(100, (t.level || 0) * 100).toFixed(1) + "%";
     const row = document.querySelector(`.meter-row[data-row="${CSS.escape(t.label)}"]`);
     if (!row) continue;
-    row.classList.toggle("silent", Boolean(t.silence_warning));
-    row.querySelector(".dev").textContent =
+    row.classList.toggle("silent", !t.saving || Boolean(t.silence_warning));
+    row.querySelector(".dev").textContent = !t.saving ? "not saving" :
       t.silence_warning ? `no sound for ${clock(t.silent_seconds)}` : t.device;
   }
 }
 
 // The tab title changes too: during a call this page is usually behind another
 // window, where a banner alone would go as unseen as the flat meter did.
-let silenceShown = "";
-function renderSilence(tracks) {
-  const messages = (tracks || []).map((t) => t.silence_warning).filter(Boolean);
+let alertsShown = "";
+function renderAlerts(rec) {
+  const unsaved = [...(rec.save_errors || [])];
+  if (rec.recording && !rec.saving) {
+    unsaved.unshift("NOT SAVING. Nothing you say now is being recorded. Press Stop.");
+  }
+  // Silence on a track that isn't being saved is no longer the problem.
+  const silent = (rec.tracks || []).filter((t) => t.saving && t.silence_warning)
+    .map((t) => t.silence_warning);
+  const messages = [...unsaved, ...silent];
   const key = messages.join("\n");
-  if (key === silenceShown) return;  // rewriting it would re-announce the alert
-  silenceShown = key;
-  $("silenceWarn").innerHTML = messages
+  if (key === alertsShown) return;  // rewriting it would re-announce the alert
+  alertsShown = key;
+  $("alerts").innerHTML = messages
     .map((m) => `<div class="warn silent">${escapeHtml(m)}</div>`).join("");
-  document.title = messages.length ? "⚠ NO SOUND - ScribeLocal" : "ScribeLocal";
+  document.title = unsaved.length ? "⚠ NOT SAVING - ScribeLocal"
+    : silent.length ? "⚠ NO SOUND - ScribeLocal" : "ScribeLocal";
 }
 
 let meterSignature = "";
@@ -541,7 +549,7 @@ async function refreshStatus() {
   $("recBtn").classList.toggle("recording", rec.recording);
   $("recBtnLabel").textContent = rec.recording ? "STOP" : "RECORD";
   $("title").disabled = rec.recording;
-  renderSilence(rec.recording ? rec.tracks : null);
+  renderAlerts(rec);
   $("template").disabled = rec.recording;
 
   if (rec.recording) {

@@ -19,10 +19,10 @@ import numpy as np
 import pyaudiowpatch as pyaudio
 
 from .devices import DeviceInfo, get_default_loopback, get_default_mic
+from .saving import SAMPLE_WIDTH, describe_save_error, low_space_warning
 from .silence import SilenceMonitor, SilenceSettings
 
 SAMPLE_FORMAT = pyaudio.paInt16
-SAMPLE_WIDTH = 2  # bytes, matches paInt16
 
 
 @dataclass
@@ -37,9 +37,23 @@ class Track:
     frames_written: int = 0
     peak: float = 0.0  # 0..1, decays; read by UI/CLI for level meters
     silence: SilenceMonitor = field(default_factory=SilenceMonitor)
+    save_error: str | None = None  # why writing stopped; None while it works
+    save_failed_at: float | None = None
+
+    @property
+    def channels(self) -> int:
+        return min(2, self.device.channels)
 
     def level(self) -> float:
-        return self.peak
+        return self.peak if self.save_error is None else 0.0
+
+    def saved_seconds(self) -> float:
+        return self.frames_written / self.device.sample_rate
+
+    def save_failed(self, exc: Exception) -> None:
+        if self.save_error is None:
+            self.save_failed_at = time.time()
+            self.save_error = describe_save_error(exc)
 
 
 class DualRecorder:
@@ -87,6 +101,17 @@ class DualRecorder:
                 silence=SilenceMonitor(silence),
             ))
 
+        low_space = low_space_warning(session_dir, sum(
+            t.device.sample_rate * t.channels * SAMPLE_WIDTH for t in self.tracks
+        ))
+        if low_space:
+            self.warning = f"{self.warning} {low_space}" if self.warning else low_space
+
+    @property
+    def saving(self) -> bool:
+        """False once no track is reaching the disk any more."""
+        return any(t.save_error is None for t in self.tracks)
+
     def start(self) -> None:
         """Open every device and start recording, or raise with nothing left running."""
         self.session_dir.mkdir(parents=True, exist_ok=True)
@@ -113,7 +138,7 @@ class DualRecorder:
         self._release_devices()
         for track in self.tracks:
             if track.wav is not None:
-                track.wav.close()
+                self._release(track.wav.close)
                 track.path.unlink(missing_ok=True)  # a header and no audio
 
     def _start_keepalive(self) -> None:
@@ -145,7 +170,7 @@ class DualRecorder:
             )
 
     def _open_track(self, track: Track) -> None:
-        channels = min(2, track.device.channels)
+        channels = track.channels
         wav = wave.open(str(track.path), "wb")
         wav.setnchannels(channels)
         wav.setsampwidth(SAMPLE_WIDTH)
@@ -157,7 +182,13 @@ class DualRecorder:
                 buf = track.buffers.get()
                 if buf is None:
                     break
-                wav.writeframes(buf)  # appends to disk; nothing accumulates in RAM
+                if track.save_error is not None:
+                    continue  # keep emptying the queue, or it would grow in RAM
+                try:
+                    wav.writeframes(buf)  # appends to disk; nothing accumulates in RAM
+                except Exception as exc:
+                    track.save_failed(exc)
+                    continue
                 track.frames_written += len(buf) // (SAMPLE_WIDTH * channels)
 
         track.writer = threading.Thread(target=writer, name=f"writer-{track.label}", daemon=True)
@@ -192,7 +223,11 @@ class DualRecorder:
             ) from exc
 
     def elapsed(self) -> float:
-        return time.time() - self.started_at if self.started_at else 0.0
+        """Seconds since the start, stopping where saving stopped."""
+        if not self.started_at:
+            return 0.0
+        end = time.time() if self.saving else max(t.save_failed_at for t in self.tracks)
+        return end - self.started_at
 
     def stop(self) -> dict:
         """Flush writers, close files, then stop streams. Returns per-track stats.
@@ -207,14 +242,18 @@ class DualRecorder:
             if track.writer is not None:
                 track.writer.join(timeout=10)
             if track.wav is not None:
-                track.wav.close()
+                try:
+                    track.wav.close()
+                except Exception as exc:  # the last buffered bytes didn't fit
+                    track.save_failed(exc)
         self._release_devices()
         return {
             track.label: {
                 "path": str(track.path),
                 "device": track.device.name,
                 "sample_rate": track.device.sample_rate,
-                "seconds": round(track.frames_written / track.device.sample_rate, 2),
+                "seconds": round(track.saved_seconds(), 2),
+                **({"save_error": track.save_error} if track.save_error else {}),
             }
             for track in self.tracks
         }
@@ -236,4 +275,4 @@ class DualRecorder:
         try:
             step()
         except Exception as exc:
-            print(f"\nWARNING: audio device did not close cleanly: {exc}", file=sys.stderr)
+            print(f"\nWARNING: recording did not close cleanly: {exc}", file=sys.stderr)
