@@ -85,6 +85,7 @@ def transcribe_session(
             compute_type=cfg.get("whisper.compute_type", "auto"),
             language=cfg.get("whisper.language"),
             on_progress=on_progress,
+            notify=say,
         )
 
         # Levels drive the dedup pass, so they are read even when dedup is off -

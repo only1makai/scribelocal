@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..config import WHISPER_MODELS
+from .blocks import audio_seconds, read_blocks
 from .segments import Segment
 
 _MODEL_CACHE: dict[tuple[str, str, str], object] = {}
@@ -92,41 +93,53 @@ def transcribe_track(
     language: str | None = None,
     vad_filter: bool = True,
     on_progress: ProgressFn | None = None,
+    notify: Callable[[str], None] | None = None,
 ) -> list[Segment]:
-    """Transcribe one track. `label` is "mic"/"system", `speaker` the display name."""
+    """Transcribe one track. `label` is "mic"/"system", `speaker` the display name.
+
+    The recording is transcribed in blocks (see blocks.py), so memory use depends
+    on the model and not on how long the call was.
+    """
     if not wav_path.exists():
         raise TranscriptionError(f"missing audio file: {wav_path}")
 
     model = load_model(model_size, device, compute_type)
     segments: list[Segment] = []
     try:
-        raw_segments, info = model.transcribe(
-            str(wav_path),
-            language=language,
-            vad_filter=vad_filter,
-            beam_size=5,
-            word_timestamps=False,
-        )
-        duration = float(getattr(info, "duration", 0.0) or 0.0)
-        # raw_segments is a generator - work is done lazily as we iterate, so
-        # the loop has to be inside the try for its failures to be reported.
-        for raw in raw_segments:
-            text = (raw.text or "").strip()
-            if not text:
-                continue
-            segments.append(
-                Segment(
-                    track=label,
-                    speaker=speaker,
-                    start=float(raw.start),
-                    end=float(raw.end),
-                    text=text,
-                    avg_logprob=getattr(raw, "avg_logprob", None),
-                    no_speech_prob=getattr(raw, "no_speech_prob", None),
-                )
+        duration = audio_seconds(wav_path)
+        for offset, audio in read_blocks(wav_path):
+            if offset and notify is not None:
+                notify(f"  [{label}] {offset / 60:.0f} of {duration / 60:.0f} min done")
+            raw_segments, info = model.transcribe(
+                audio,
+                language=language,
+                vad_filter=vad_filter,
+                beam_size=5,
+                word_timestamps=False,
             )
-            if on_progress is not None:
-                on_progress(label, float(raw.end), duration)
+            # raw_segments is a generator - work is done lazily as we iterate, so
+            # the loop has to be inside the try for its failures to be reported.
+            for raw in raw_segments:
+                text = (raw.text or "").strip()
+                if not text:
+                    continue
+                segments.append(
+                    Segment(
+                        track=label,
+                        speaker=speaker,
+                        start=offset + float(raw.start),
+                        end=offset + float(raw.end),
+                        text=text,
+                        avg_logprob=getattr(raw, "avg_logprob", None),
+                        no_speech_prob=getattr(raw, "no_speech_prob", None),
+                    )
+                )
+                if on_progress is not None:
+                    on_progress(label, offset + float(raw.end), duration)
+            # Autodetect once, from the first block that has speech in it, so one
+            # recording can't switch language partway through.
+            if language is None and getattr(info, "duration_after_vad", 0):
+                language = info.language
     except Exception as exc:
         if _is_memory_error(exc):
             raise _not_enough_memory(f"transcribe {wav_path.name}", exc) from exc
