@@ -15,6 +15,8 @@ from typing import Any
 import yaml
 from dotenv import load_dotenv
 
+from .files import write_text_safely
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Smallest to largest, by download size and memory needed.
@@ -205,7 +207,7 @@ def set_config_values(updates: dict[str, Any], path: Path | None = None) -> None
             lines[index] = f"{indent}{key}: {_format_scalar(value)}{comment}"
             remaining.pop(dotted)
         if not remaining:
-            config_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            write_text_safely(config_path, "\n".join(lines) + "\n")
             return
 
     # Fallback: no file yet, or a key that isn't written down anywhere.
@@ -220,8 +222,8 @@ def set_config_values(updates: dict[str, Any], path: Path | None = None) -> None
             if not isinstance(node, dict):
                 raise ValueError(f"cannot set '{dotted}': '{part}' is not a section")
         node[parts[-1]] = value
-    config_path.write_text(
-        yaml.safe_dump(existing, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    write_text_safely(
+        config_path, yaml.safe_dump(existing, sort_keys=False, allow_unicode=True)
     )
 
 
