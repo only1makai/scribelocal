@@ -12,6 +12,9 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+# Smallest to largest, by download size and memory needed.
+WHISPER_MODELS = ("tiny", "base", "small", "medium", "large-v3")
+
 DEFAULTS: dict[str, Any] = {
     "paths": {
         "notes_dir": "~/Documents/MeetingNotes",
@@ -22,6 +25,9 @@ DEFAULTS: dict[str, Any] = {
         "mic_device": None,
         "loopback_device": None,
         "chunk_frames": 4096,
+        "silence_warn_seconds": 30.0,
+        "silence_threshold_dbfs": -60.0,
+        "silence_repeat_seconds": 300.0,
     },
     "whisper": {
         "model": "medium",

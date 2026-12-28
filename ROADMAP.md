@@ -44,14 +44,14 @@ configured Brio mic and Realtek loopback). One stop crashed on Ctrl+C. One
   - Unit tests with a mocked device list cover: exact match, substring match, no match, ambiguous match (multiple hits → error listing them).
   - PR includes a hardware checklist for the owner (run `scribe devices`, set names, confirm the banner shows the intended devices).
 
-- [ ] **1.2 Clean shutdown on Ctrl+C.**
+- [x] **1.2 Clean shutdown on Ctrl+C.**
   A Ctrl+C during `recorder.stop()` raised `KeyboardInterrupt` inside `pyaudiowpatch` `pa.close()` (via `scribe/audio/recorder.py` `stop` → `track.stream.close()`).
   - A second Ctrl+C during shutdown no longer produces a traceback. Shutdown completes, or the user gets a clear message.
   - WAV headers are finalized before streams are torn down, so files are valid even if shutdown is interrupted.
   - Print a "Stopping… don't press Ctrl+C again" line while finalizing.
   - Tests simulate an interrupt during stop with mocked streams.
 
-- [ ] **1.3 Dead-track warning during recording.**
+- [x] **1.3 Dead-track warning during recording.**
   Both November class recordings had a flat system meter for the whole session, and it went unnoticed.
   - While recording, if either track stays below a silence threshold for 30 s (configurable), print a visible warning naming the track and the device.
   - The warning repeats at a sane interval rather than spamming.
@@ -82,17 +82,18 @@ configured Brio mic and Realtek loopback). One stop crashed on Ctrl+C. One
   - Report expected size per hour (computed), plus an owner checklist to record 60 s and report real before/after file sizes.
   - Out of scope: deleting audio, Opus/FLAC compression.
 
-- [ ] **2.2 Actionable error when the Whisper model fails to load.**
+- [x] **2.2 Actionable error when the Whisper model fails to load.**
   A 104-minute session failed at model load with `mkl_malloc: failed to allocate memory` (medium, cpu, int8_float32). This happens before any audio is read, so 2.1 will **not** fix it.
   - Catch model-load allocation failures and print guidance: free RAM, or retry with a smaller model.
-  - Add a per-run override (e.g. `scribe process <session> --model small`) that does **not** change the config default.
+  - Add a per-run override (`scribe process <session> --whisper-model small`; `--model` already picks the Claude model) that does **not** change the config default.
   - The recorded audio is never touched by a failed run.
   - Tests mock the model loader to raise and assert the message and exit code.
 
-- [ ] **2.3 Verify and document long-session behavior.**
+- [x] **2.3 Verify and document long-session behavior.**
   The longest verified end-to-end run is 42.92 s. Real use is 60–105 minutes.
-  - Read the recorder and transcription code, and document in `docs/reference.md` any maximum duration, file-size limit, or memory growth with length (or state that none exists, citing the code).
-  - If transcription memory grows with input length, open a follow-up issue with findings rather than fixing it in this PR.
+  - Read the recorder and transcription code, and document in `docs/long-sessions.md` any maximum duration, file-size limit, or memory growth with length (or state that none exists, citing the code).
+  - If transcription memory grows with input length, open a follow-up issue with findings rather than fixing it in this PR. (It did, by about 3.5 GB for 104 minutes; fixed by transcribing in blocks.)
+  - Still to do **(owner)**: one real hour-long recording on Windows.
 
 - [ ] **2.4 Quiet the Hugging Face warnings on Windows.**
   The `HF_TOKEN` and symlink-cache warnings look like errors to users.

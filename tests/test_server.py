@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from scribe import config as config_module  # noqa: E402
+from scribe.audio.silence import SilenceMonitor  # noqa: E402
 from scribe.server import jobs as jobs_module  # noqa: E402
 from scribe.server.app import create_app  # noqa: E402
 from scribe.server.jobs import JobManager  # noqa: E402
@@ -349,6 +350,7 @@ class FakeTrack:
     def __init__(self, label, device_name):
         self.label = label
         self.device = FakeDevice(device_name)
+        self.silence = SilenceMonitor()
         self._level = 0.42
 
     def level(self):
@@ -360,9 +362,11 @@ class FakeRecorder:
 
     instances: list = []
 
-    def __init__(self, session_dir, mic_device=None, loopback_device=None, chunk_frames=4096):
+    def __init__(self, session_dir, mic_device=None, loopback_device=None, chunk_frames=4096,
+                 silence=None):
         self.session_dir = Path(session_dir)
         self.warning = None
+        self.silence = silence
         self.tracks = [FakeTrack("mic", "Fake Mic"), FakeTrack("system", "Fake Loopback")]
         self.started = False
         FakeRecorder.instances.append(self)
@@ -431,6 +435,31 @@ class TestRecording(ServerTestCase):
         self.assertEqual(meta["status"], "recorded")
         self.assertEqual(meta["duration_seconds"], 12.5)
         self.assertIn("team-sync", name)
+
+    def test_silent_track_is_flagged_while_recording_and_on_stop(self):
+        self.client.post("/api/record/start", json={"title": "Lecture"})
+        mic, system = FakeRecorder.instances[-1].tracks
+        now = time.monotonic()
+        mic.silence.start(now - 45)
+        mic.silence.hear(0.5)
+        system.silence.start(now - 45)
+
+        tracks = self.client.get("/api/status").json()["recording"]["tracks"]
+        self.assertIsNone(tracks[0]["silence_warning"])
+        self.assertIn("Fake Loopback", tracks[1]["silence_warning"])
+        self.assertGreaterEqual(tracks[1]["silent_seconds"], 45)
+
+        system.silence.hear(0.5)
+        tracks = self.client.get("/api/status").json()["recording"]["tracks"]
+        self.assertIsNone(tracks[1]["silence_warning"])
+        self.assertEqual(self.client.post("/api/record/stop", json={}).json()["warnings"], [])
+
+    def test_stop_reports_a_track_that_never_had_sound(self):
+        self.client.post("/api/record/start", json={"title": "Lecture"})
+        FakeRecorder.instances[-1].tracks[0].silence.hear(0.5)
+        done = self.client.post("/api/record/stop", json={}).json()
+        self.assertEqual(len(done["warnings"]), 1)
+        self.assertIn("system track", done["warnings"][0])
 
         self.assertFalse(self.client.get("/api/status").json()["recording"]["recording"])
 

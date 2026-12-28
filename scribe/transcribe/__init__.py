@@ -13,12 +13,13 @@ from pathlib import Path
 from typing import Callable
 
 from .diarize import DiarizationError, apply_diarization, diarize_track
-from .engine import ProgressFn, TranscriptionError, transcribe_track
+from .engine import NotEnoughMemoryError, ProgressFn, TranscriptionError, transcribe_track
 from .merge import DedupSettings, MergeStats, merge_segments, render_markdown
 from .segments import LevelTrack, Segment, annotate_levels
 
 __all__ = [
     "DiarizationError",
+    "NotEnoughMemoryError",
     "TranscriptionError",
     "TranscriptResult",
     "transcribe_session",
@@ -47,10 +48,14 @@ def transcribe_session(
     session_dir: Path,
     cfg,
     *,
+    whisper_model: str | None = None,
     on_progress: ProgressFn | None = None,
     notify: Callable[[str], None] | None = None,
 ) -> TranscriptResult:
-    """Transcribe every track in a session and write transcript.md."""
+    """Transcribe every track in a session and write transcript.md.
+
+    `whisper_model` overrides whisper.model for this call only.
+    """
     say = notify or (lambda _msg: None)
     warnings: list[str] = []
 
@@ -75,11 +80,12 @@ def transcribe_session(
             wav_path,
             label,
             speaker,
-            model_size=cfg.get("whisper.model", "medium"),
+            model_size=whisper_model or cfg.get("whisper.model", "medium"),
             device=cfg.get("whisper.device", "auto"),
             compute_type=cfg.get("whisper.compute_type", "auto"),
             language=cfg.get("whisper.language"),
             on_progress=on_progress,
+            notify=say,
         )
 
         # Levels drive the dedup pass, so they are read even when dedup is off -
