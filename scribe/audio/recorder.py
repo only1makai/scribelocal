@@ -89,10 +89,16 @@ class DualRecorder:
 
     def start(self) -> None:
         self.session_dir.mkdir(parents=True, exist_ok=True)
-        if any(t.label == "system" for t in self.tracks):
-            self._start_keepalive()
-        for track in self.tracks:
-            self._start_track(track)
+        try:
+            if any(t.label == "system" for t in self.tracks):
+                self._start_keepalive()
+            for track in self.tracks:
+                self._start_track(track)
+        except BaseException:
+            # Nobody calls stop() on a recorder that didn't start, so whatever
+            # did open would stay open, along with its WAV file.
+            self.stop()
+            raise
         self.started_at = time.time()
 
     def _start_keepalive(self) -> None:
