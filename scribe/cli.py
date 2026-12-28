@@ -610,7 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list", help="list sessions").set_defaults(func=cmd_list)
 
     proc = sub.add_parser("process", help="transcribe + summarize an existing recording")
-    proc.add_argument("session", help="session folder name, path, or unique prefix")
+    proc.add_argument("session", help="session title, folder name or path; part of a name is enough")
     proc.add_argument("--template", help="summary template (overrides config and meta.json)")
     proc.add_argument("--model", help="Claude model id (overrides summarize.model)")
     proc.add_argument(
