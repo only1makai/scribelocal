@@ -8,12 +8,13 @@ nothing is caught and quietly turned into an empty summary.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from ..files import write_text_safely
+from ..session import read_meta
 from .templates import DEFAULT_TEMPLATE, TEMPLATES, Template, get_template
 from ..transcribe.merge import NO_SPEECH
 
@@ -93,7 +94,7 @@ def summarize_session(
             "speaker devices with `scribe devices`."
         )
 
-    meta = _read_meta(session_dir)
+    meta = read_meta(session_dir)
     template_key = template or meta.get("template") or cfg.get("summarize.template")
     try:
         tmpl = get_template(template_key)
@@ -164,9 +165,9 @@ def summarize_session(
         )
 
     out_path = session_dir / "summary.md"
-    out_path.write_text(
+    write_text_safely(
+        out_path,
         _render(body, meta=meta, session_dir=session_dir, template=tmpl, model=model_id),
-        encoding="utf-8",
     )
     return SummaryResult(out_path, model_id, tmpl.key, len(chunks), usage)
 
@@ -354,13 +355,3 @@ def _render(body: str, *, meta: dict, session_dir: Path, template: Template, mod
         detail.insert(0, f"Duration: {minutes} min")
     lines += ["*" + " · ".join(detail) + "*", "", body.strip(), ""]
     return "\n".join(lines)
-
-
-def _read_meta(session_dir: Path) -> dict:
-    meta_path = session_dir / "meta.json"
-    if not meta_path.exists():
-        return {}
-    try:
-        return json.loads(meta_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return {}

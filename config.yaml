@@ -1,4 +1,11 @@
 # ScribeLocal configuration. All paths support ~ expansion.
+#
+# Settings that only make sense on one computer (which microphone, where notes
+# go) belong in a config.local.yaml next to this file. Git ignores it, and
+# anything it sets wins over the value here. It only needs the lines it changes:
+#
+#   audio:
+#     mic_device: "Brio"
 
 paths:
   notes_dir: ~/Documents/MeetingNotes        # session folders land here
@@ -12,15 +19,14 @@ audio:
   # A name survives the renumbering described below; an index doesn't. If the
   # name matches no device, or more than one, `scribe record` refuses to start
   # and lists the candidates - it never falls back to a different device.
-  mic_device: 53           # Microphone (Brio 101).
-                           # WARNING: these indices are NOT stable. PortAudio renumbers
-                           # every device when one appears or disappears - connecting the
-                           # SRS-XB13 over Bluetooth already shifted this whole range by 8
-                           # once. Re-check with `scribe devices` before a session that
-                           # matters, or make the Brio the Windows default input and set
-                           # this back to null, which matches by endpoint instead of index.
-  loopback_device: null    # null = the WASAPI loopback of the Windows default OUTPUT,
-                           # currently Speakers (Realtek(R) Audio). Left as null on purpose:
+  mic_device: null         # null = the Windows default input, so a first run works on
+                           # any computer. To always use one microphone, set its name in
+                           # config.local.yaml (see the top of this file).
+                           # WARNING: indices are NOT stable. PortAudio renumbers every
+                           # device when one appears or disappears - connecting a Bluetooth
+                           # speaker once shifted the whole range by 8. Prefer a name.
+  loopback_device: null    # null = the WASAPI loopback of the Windows default OUTPUT.
+                           # Left as null on purpose:
                            # the silence keepalive in recorder.py also opens on the default
                            # output, so null is the only setting where the two can never
                            # disagree. Pin an index or a name here and a Windows default change points
