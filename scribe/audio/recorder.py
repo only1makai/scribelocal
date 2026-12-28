@@ -18,7 +18,12 @@ from pathlib import Path
 import numpy as np
 import pyaudiowpatch as pyaudio
 
-from .devices import DeviceInfo, get_default_loopback, get_default_mic
+from .devices import (
+    DeviceInfo,
+    get_default_loopback,
+    get_default_mic,
+    output_behind_loopback,
+)
 from .saving import SAMPLE_WIDTH, describe_save_error, low_space_warning
 from .silence import SilenceMonitor, SilenceSettings
 
@@ -142,21 +147,28 @@ class DualRecorder:
                 track.path.unlink(missing_ok=True)  # a header and no audio
 
     def _start_keepalive(self) -> None:
-        """Play continuous silence to the default output.
+        """Play continuous silence to the output the system track listens to.
 
         WASAPI loopback only delivers packets while the endpoint is rendering;
         without this, the system track would start late and skip silent gaps,
         drifting out of sync with the mic track.
         """
 
+        channels = 2
+
         def silence(in_data, frame_count, time_info, status):
-            return (b"\x00" * frame_count * SAMPLE_WIDTH * 2, pyaudio.paContinue)
+            return (b"\x00" * frame_count * SAMPLE_WIDTH * channels, pyaudio.paContinue)
 
         try:
-            out = self._p.get_default_output_device_info()
+            out = self._chosen_output()
+            if out is None:
+                out = self._p.get_default_output_device_info()
+            else:
+                # WASAPI, unlike the default route, only takes the device's own count.
+                channels = int(out["maxOutputChannels"])
             self._keepalive = self._p.open(
                 format=SAMPLE_FORMAT,
-                channels=2,
+                channels=channels,
                 rate=int(out["defaultSampleRate"]),
                 output=True,
                 output_device_index=out["index"],
@@ -168,6 +180,17 @@ class DualRecorder:
                 (self.warning + " " if self.warning else "")
                 + "Could not start silence keepalive - system track may drop silent gaps."
             )
+
+    def _chosen_output(self) -> dict | None:
+        """The output behind the system track, or None when it is the Windows default."""
+        loopback = next(t.device for t in self.tracks if t.label == "system")
+        default = get_default_loopback(self._p)
+        if default is not None and default.index == loopback.index:
+            return None
+        out = output_behind_loopback(self._p, loopback)
+        if out is None:
+            raise OSError(f"no output found for {loopback.name}")
+        return out
 
     def _open_track(self, track: Track) -> None:
         channels = track.channels

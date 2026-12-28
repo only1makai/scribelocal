@@ -5,7 +5,7 @@
 # anything it sets wins over the value here. It only needs the lines it changes:
 #
 #   audio:
-#     mic_device: "Brio"
+#     mic_device: "Part of its name"
 
 paths:
   notes_dir: ~/Documents/MeetingNotes        # session folders land here
@@ -15,7 +15,9 @@ audio:
   retention_days: 7        # NOT YET ENFORCED - no cleanup job deletes old WAVs
   # mic_device / loopback_device take an index OR a name. A name is matched
   # case-insensitively against the names `scribe devices` prints, and a unique
-  # part of it is enough:  mic_device: "Brio"  or  loopback_device: "Realtek".
+  # part of it is enough:  mic_device: "Yeti"  or  loopback_device: "Realtek".
+  # The web page (scribe serve) asks for both before each recording, and a
+  # choice made there is used once without changing this file.
   # A name survives the renumbering described below; an index doesn't. If the
   # name matches no device, or more than one, `scribe record` refuses to start
   # and lists the candidates - it never falls back to a different device.
@@ -26,12 +28,10 @@ audio:
                            # device when one appears or disappears - connecting a Bluetooth
                            # speaker once shifted the whole range by 8. Prefer a name.
   loopback_device: null    # null = the WASAPI loopback of the Windows default OUTPUT.
-                           # Left as null on purpose:
-                           # the silence keepalive in recorder.py also opens on the default
-                           # output, so null is the only setting where the two can never
-                           # disagree. Pin an index or a name here and a Windows default change points
-                           # the keepalive at a different endpoint than the loopback - the
-                           # system track then drops silent gaps and drifts off the mic.
+                           # Left as null so the recording follows the speakers in use.
+                           # The recorder plays silence to the same output it listens to;
+                           # without that, the system track drops silent gaps and drifts
+                           # off the mic. If it can't find that output, it says so.
   chunk_frames: 4096       # frames per buffer written to disk
   silence_warn_seconds: 30 # warn when a track has had no sound for this long.
                            # 0 = never warn (e.g. mic-only use, where the

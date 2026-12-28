@@ -222,7 +222,21 @@
       </div>
 
       <div class="panel">
-        <h2>Session</h2>
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+          <h2 style="margin:0">Record from</h2>
+          <button class="act" id="refreshDevices">refresh</button>
+        </div>
+        <label class="field">
+          <span>Microphone</span>
+          <select id="mic"></select>
+        </label>
+        <label class="field">
+          <span>Computer sound</span>
+          <select id="loopback"></select>
+        </label>
+        <div class="hint" id="deviceHint">Used for the next recording only. Nothing is saved.</div>
+
+        <h2 style="margin-top:24px">Session</h2>
         <label class="field">
           <span>Title</span>
           <input type="text" id="title" placeholder="meeting" autocomplete="off">
@@ -448,6 +462,47 @@ async function loadTemplates() {
   $("template").innerHTML = options;
 }
 
+// The devices for the next recording. "" means the usual one, which the server
+// works out at the moment recording starts. A choice is dropped once it has been
+// used, so an old one can't quietly apply to a later call.
+const PICKERS = ["mic", "loopback"];
+
+function fillPicker(role, data, keep) {
+  const usual = data.defaults[role];
+  const names = data.devices.filter((d) => d.is_loopback === (role === "loopback")).map((d) => d.name);
+  const source = usual.configured ? "From your config file" : "Windows default";
+  const options = [["", `${source}: ${usual.name || "not found"}`], ...names.map((n) => [n, n])];
+  // Falling back to another device here would record the wrong one unnoticed.
+  if (keep && !names.includes(keep)) options.push([keep, `${keep} (not connected)`]);
+  $(role).innerHTML = options.map(([value, label]) =>
+    `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join("");
+  $(role).value = keep;
+}
+
+async function loadPickers({ reset = false } = {}) {
+  let data;
+  try { data = await api("/api/devices"); }
+  catch (err) { data = { available: false, reason: err.message }; }
+  if (state.recording) return;
+  $("deviceHint").textContent = data.available
+    ? "Used for the next recording only. Nothing is saved."
+    : `Can't list devices: ${data.reason}`;
+  for (const role of PICKERS) {
+    if (data.available) fillPicker(role, data, reset ? "" : $(role).value);
+    else if (!$(role).options.length) $(role).innerHTML = '<option value="">Usual device</option>';
+  }
+}
+$("refreshDevices").addEventListener("click", () => loadPickers());
+// Plugging in a headset usually happens with another window in front.
+window.addEventListener("focus", () => { if (!state.recording) loadPickers(); });
+
+function showDevicesInUse(tracks) {
+  for (const [role, label] of [["mic", "mic"], ["loopback", "system"]]) {
+    const track = tracks.find((t) => t.label === label);
+    $(role).innerHTML = `<option>${escapeHtml(track ? track.device : "not recorded")}</option>`;
+  }
+}
+
 $("recBtn").addEventListener("click", async () => {
   const btn = $("recBtn");
   btn.disabled = true;
@@ -461,7 +516,12 @@ $("recBtn").addEventListener("click", async () => {
     } else {
       await api("/api/record/start", {
         method: "POST",
-        body: JSON.stringify({ title: $("title").value, template: $("template").value }),
+        body: JSON.stringify({
+          title: $("title").value,
+          template: $("template").value,
+          mic_device: $("mic").value || null,
+          loopback_device: $("loopback").value || null,
+        }),
       });
       await refreshStatus();
     }
@@ -585,7 +645,7 @@ async function refreshStatus() {
   $("recBtnLabel").textContent = rec.recording ? "STOP" : "RECORD";
   $("title").disabled = rec.recording;
   renderAlerts(rec);
-  $("template").disabled = rec.recording;
+  for (const id of ["template", "mic", "loopback", "refreshDevices"]) $(id).disabled = rec.recording;
 
   if (rec.recording) {
     $("recSession").textContent = rec.session || "";
@@ -594,13 +654,18 @@ async function refreshStatus() {
     if (rec.title && $("title").value !== rec.title) $("title").value = rec.title;
     if (rec.template && $("template").value !== rec.template) $("template").value = rec.template;
     const signature = (rec.tracks || []).map((t) => t.label + t.device).join("|");
-    if (signature !== meterSignature) { meterSignature = signature; renderMeters(rec.tracks); }
+    if (signature !== meterSignature) {
+      meterSignature = signature;
+      renderMeters(rec.tracks);
+      showDevicesInUse(rec.tracks || []);
+    }
     else updateMeters(rec.tracks);
     $("recWarn").innerHTML = rec.warning
       ? `<div class="warn">${escapeHtml(rec.warning)}</div>` : "";
   } else if (wasRecording || meterSignature) {
     meterSignature = "";
     renderMeters(null);
+    loadPickers({ reset: true });
     if (!wasRecording) $("recSession").textContent = "not recording";
   }
 
@@ -839,6 +904,7 @@ async function loadDevices() {
 }
 
 // --------------------------------------------------------------------- boot
+loadPickers();
 loadTemplates().then(refreshStatus).catch((err) => toast(err.message, "error"));
 setInterval(() => { if (state.recording || state.view === "record") refreshStatus(); }, 250);
 setInterval(refreshStatus, 2000);  // catch state changed from the CLI or another tab

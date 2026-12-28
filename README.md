@@ -90,11 +90,13 @@ Replace `sk-ant-...` with your key. Git ignores `.env`. Recording and transcript
  
 ### Choose your microphone
  
-ScribeLocal records the Windows default microphone and whatever plays through the default speakers. To use a different microphone, list them with `scribe devices`, then create a file called `config.local.yaml` next to `config.yaml` with part of its name:
+In the web UI (`scribe serve`), choose the microphone and the computer sound to record before you press Record. The choice is for that recording only. If you don't choose, ScribeLocal records the Windows default microphone and whatever plays through the default speakers.
+ 
+`scribe record` and `scribe live` use the same defaults. To give them a different microphone, list them with `scribe devices`, then create a file called `config.local.yaml` next to `config.yaml` with part of its name:
  
 ```yaml
 audio:
-  mic_device: "Brio"
+  mic_device: "Part of its name"
 ```
  
 Anything in `config.local.yaml` overrides `config.yaml` on that computer only, and Git ignores it.

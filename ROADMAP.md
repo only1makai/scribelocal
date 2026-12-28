@@ -111,6 +111,7 @@ configured Brio mic and Realtek loopback). One stop crashed on Ctrl+C. One
 
 - [ ] **3.2 Build the live interface.** *(needs decision: web UI vs Textual)*
   Must include: REC indicator, elapsed time, device names, per-track level meters, running file size, the dead-track warning from 1.3, and a pre-record device picker that uses 1.1's name matching.
+  - The device picker is on the web page (`scribe serve`). The rest of this item is still open.
   - Device switching **before** recording only. Mid-recording switching is out of scope (it breaks two-track timing).
   - New dependencies go in the correct extra.
   - Full suite passes; UI logic separated enough to unit-test.
