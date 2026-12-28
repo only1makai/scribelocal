@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from .templates import DEFAULT_TEMPLATE, TEMPLATES, Template, get_template
+from ..transcribe.merge import NO_SPEECH
 
 __all__ = [
     "DEFAULT_TEMPLATE",
@@ -84,6 +85,13 @@ def summarize_session(
     transcript = transcript_path.read_text(encoding="utf-8").strip()
     if not transcript:
         raise SummarizeError(f"{transcript_path} is empty - nothing to summarize.")
+    if transcript.endswith(NO_SPEECH):
+        # Asking anyway would bill a call and can come back as an invented summary.
+        raise SummarizeError(
+            "no speech was found in this recording, so there is nothing to summarize and "
+            "nothing was sent to Claude. If people were talking, check the microphone and "
+            "speaker devices with `scribe devices`."
+        )
 
     meta = _read_meta(session_dir)
     template_key = template or meta.get("template") or cfg.get("summarize.template")
