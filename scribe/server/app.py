@@ -8,6 +8,8 @@ CLI, and both take the identical code path.
 
 Binds to 127.0.0.1 by default. There is no authentication: this is a personal
 tool serving your own recordings on your own machine. Don't expose it publicly.
+That address is still reachable by any website open in the same browser, so
+requests that didn't come from this page are refused (see _refusal).
 """
 
 from __future__ import annotations
@@ -18,8 +20,9 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -78,7 +81,40 @@ def _run_inbox_watcher(stop: threading.Event, log: Any) -> None:
     watcher.run(stop)
 
 
-def create_app() -> FastAPI:
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _refusal(request: Request, bound_host: str) -> str | None:
+    """Why this request can't have come from our own page, or None if it could have.
+
+    Two separate tricks need two checks. A website can send a POST here without
+    being able to read the answer, which is enough to stop a recording; browsers
+    label those with the site's own Origin. A website can also point its own name
+    at 127.0.0.1 so the browser treats this server as part of it, which would let
+    it read transcripts; those still carry the site's name as Host.
+    """
+    host = request.headers.get("host", "")
+    if bound_host in LOOPBACK_HOSTS:
+        # Not checked when the user chose to serve a network address: other
+        # devices may then reach it under any name.
+        try:
+            name = urlsplit(f"//{host}").hostname
+        except ValueError:
+            name = None
+        if name not in LOOPBACK_HOSTS:
+            return "this address is not where ScribeLocal is running"
+    origin = request.headers.get("origin")
+    if (
+        origin is not None
+        and request.method not in {"GET", "HEAD"}
+        and origin != f"{request.url.scheme}://{host}"
+    ):
+        return "this request came from another website"
+    return None
+
+
+def create_app(host: str = "127.0.0.1") -> FastAPI:
+    """Build the app. `host` is the address it will be served on."""
     watcher_stop = threading.Event()
 
     @asynccontextmanager
@@ -104,6 +140,16 @@ def create_app() -> FastAPI:
                 thread.join(timeout=5)
 
     app = FastAPI(title="ScribeLocal", docs_url=None, redoc_url=None, lifespan=lifespan)
+
+    @app.middleware("http")
+    async def only_our_own_page(request: Request, call_next):
+        reason = _refusal(request, host)
+        if reason is not None:
+            return JSONResponse({"detail": f"refused: {reason}"}, status_code=403)
+        response = await call_next(request)
+        # Another site can't show this page in a frame and trick a click on Stop.
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        return response
 
     # ---------------------------------------------------------------- helpers
 
